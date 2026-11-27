@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Usage and budget pill",
+    "description": "Adds a capsule at the sidebar foot, directly above the account row that shows the signed-in user name: today’s token usage, the DeepSeek wallet balance, and a progress bar against a self-set budget. Hovering or clicking the capsule opens a seven-day panel with per-day tokens, estimated spend, and a link to the DeepSeek usage console. Today’s and the seven-day usage are folded from the local Session logs plus live Session events; the balance and console link come from the DeepSeek account service; nothing is uploaded. The platform account API exposes only wallet balances, not a token quota or invoice breakdown, so the bar’s denominator is the self-set budget and spend is estimated from configurable prices (see prices), not a platform invoice.",
+    "detail": "docs/DETAIL.md"
+  }
+}

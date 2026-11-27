@@ -1,0 +1,19 @@
+# dsh-usage-pill bundle row: one Host row that serves the sidebar capsule's
+# data. The same package declares `dsh.client`, so this row also contributes
+# the browser half into `sidebar.footer.action` (directly above the account
+# row that shows the signed-in user name).
+- insert:
+    - id: dsh-usage-pill
+      name: '@local/dsh-usage-pill'
+      config:
+        # Account quota shown by the progress bar, in `currency`.
+        budget: 100
+        # Account wallet currency used for the quota bar.
+        currency: CNY
+        # How often the capsule re-reads the Host state, in seconds (>= 15).
+        refreshSeconds: 60
+        # Optional estimate overrides. Prices are off-peak, per million tokens
+        # in `currency`; the peak multiplier is applied during DeepSeek's peak
+        # windows. Defaults follow the official deepseek-flash list price.
+        # prices: { input: 1, output: 4, cacheRead: 0.02, cacheWrite: 1 }
+        # peakMultiplier: 2

@@ -1,0 +1,13 @@
+# macOS Finder metadata
+.DS_Store
+**/.DS_Store
+
+# Dependencies (this bundle has none, but keep clones clean)
+node_modules/
+pnpm-lock.yaml
+
+# Local artifacts
+*.log
+*.tgz
+.env
+.env.*

@@ -1,2 +1,340 @@
 # dsh-pill-usage
-a plugin for deepseek harness
+
+[![DeepSeek Harness](https://img.shields.io/badge/DeepSeek%20Harness-%5E0.2.3--alpha.2-0f1115)](https://github.com/deepseek-ai/deepseek-harness)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+
+[English](#english) · [简体中文](#中文)
+
+A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) bundle that puts today's token
+usage, the DeepSeek wallet balance, and a budget bar into a capsule at the **sidebar foot, directly
+above the signed-in account row**. Hover or click the capsule for a **seven-day panel** with per-day
+tokens, estimated spend, and a direct link to the DeepSeek usage console.
+
+<img src="docs/images/panel-light-zh.png" alt="Usage capsule above the account row with its seven-day popover open, light theme" width="760">
+
+<sub>Preview rendered from the plugin's own stylesheet; values are illustrative. Light theme, Chinese UI.</sub>
+
+## English
+
+### Why
+
+DeepSeek Harness already records provider-reported token usage per Session, and the account service
+exposes the prepaid wallet balance. Neither is visible while you work. This bundle puts both one
+glance away and turns the local Session logs into a seven-day spending view — without uploading
+Session content or changing any Session.
+
+### Features
+
+- **At-a-glance capsule** — today's token total, wallet balance, a thin budget bar, and the used
+  percentage. The bar turns amber at 70% and red at 90%.
+- **Seven-day popover** — a per-day token bar chart, per-day estimated spend, and the week's totals.
+  Today is highlighted; yesterday and the current range are labeled.
+- **Console link** — opens the signed-in account's DeepSeek usage page in a new tab.
+- **Hover with intent** — opens after 300 ms, so moving the pointer past the footer does not flash the
+  panel. Click to pin it. Outside click, Escape, or leaving the panel closes it.
+- **Native to the UI** — every color, border, and shadow is a host `--dsw-*` theme token, so light,
+  dark, and future themes work without extra CSS. The collapsed rail shows a 36 px progress ring.
+- **Bilingual** — Chinese and English strings follow the host locale.
+- **Local-first** — usage is folded from local Session logs plus live `session/event` updates. Only the
+  wallet balance and the console URL are read from the account service; nothing is uploaded.
+
+### Screenshots
+
+<img src="docs/images/panel-dark-en.png" alt="Seven-day usage popover in the dark theme, English UI" width="760">
+
+<sub>Dark theme, English UI. The popover is portaled above the capsule so the sidebar cannot clip it.</sub>
+
+### Install
+
+Requires DeepSeek Harness `^0.2.3-alpha.2` (Desktop or any Web profile with the account service) and,
+for the balance and console link, a signed-in DeepSeek account. Token usage still appears when signed
+out.
+
+**From GitHub — Desktop**
+
+1. Open **Plugins → Add plugin**.
+2. Enter the repository address: `https://github.com/espREssOOOHHH/dsh-pill-usage`.
+3. Choose **Install**, enable the **Usage and budget pill** bundle, then reload the page (⌘R / Ctrl+R).
+
+**From a local clone**
+
+```bash
+git clone https://github.com/espREssOOOHHH/dsh-pill-usage.git
+```
+
+Use **Plugins → Add plugin → local directory path** and pick the clone. For a CLI-managed profile, add
+the package and the bundle row instead:
+
+```jsonc
+// ~/.dsh/profiles/<name>/package.json
+{
+  "dependencies": {
+    "@local/dsh-usage-pill": "file:/absolute/path/to/dsh-pill-usage"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@local/dsh-usage-pill"]
+    }
+  }
+}
+```
+
+Then restart the profile. On Desktop the profile is `desktop`; use the Desktop-installed command or the
+Plugins page rather than the npm CLI.
+
+### Usage
+
+The capsule sits between the **Plugins** row and the account row:
+
+```
+今日  18.5M · ¥45.20
+▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░░░░
+已用 55%        预算 ¥100.00
+```
+
+- **今日 / Today** — tokens used since local midnight: input + output + cache reads + cache writes.
+  Hover the capsule for the exact split.
+- **Balance** — the prepaid DeepSeek wallet in the configured currency.
+- **Progress bar** — compares the balance with your self-set `budget`; it is **not** a platform token
+  quota. The caption reads 预算 / Budget for that reason.
+- **Popover** — hover for 300 ms or click. Each row shows the local date, a relative token bar, the
+  exact token count, and the estimated cost. The footer shows the balance and the console link.
+
+Keyboard: Tab to the capsule, Enter/Space to open, Escape to close. Focus returns to the capsule when
+the panel closes and focus was inside it.
+
+### Configuration
+
+Set these on the bundle row in the profile patch; all fields are optional.
+
+```yaml
+- id: dsh-usage-pill
+  name: '@local/dsh-usage-pill'
+  config:
+    budget: 100        # self-set budget for the bar, in `currency`
+    currency: CNY      # CNY or USD
+    refreshSeconds: 60 # capsule poll interval, clamped to 15–600
+    prices:            # off-peak, per million tokens, in `currency`
+      input: 1         #   cache-miss input
+      output: 4
+      cacheRead: 0.02  #   cache-hit input
+      cacheWrite: 1
+    peakMultiplier: 2  # peak-hour multiplier (DeepSeek list price: 2)
+```
+
+Defaults follow the official `deepseek-flash` off-peak list price:
+CNY `1 / 4 / 0.02 / 1`, USD `0.15 / 0.6 / 0.003 / 0.15` per million tokens
+([pricing page](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)). Override `prices` for
+`deepseek-v4-pro` or a plan with different rates. Set a price to `0` to stop estimating that bucket.
+
+Peak hours are Beijing time, Monday–Friday 09:00–12:00 and 14:00–18:00; weekends are off-peak.
+Chinese public holidays are not modeled, so a holiday weekday is estimated at the peak rate.
+
+The bar is hidden — and the balance still shown — when `budget` is `0`, the wallet currency does not
+match `currency`, or no wallet is available.
+
+### How the numbers are produced
+
+| Value | Source |
+|---|---|
+| Today and per-day tokens | Every Session active in the window: `sessionController.list()`, the live Session store or `sessionQuery.readSession()`, then live `session/event` updates. Provider-reported `usage` is folded like the host `tokenUsage` projection: a newer sample for a step replaces the older one, and a retry keeps the previous attempt and adds the replacement. |
+| Wallet balance | `deepseekAccount.getBalance()` — the same prepaid wallet the Account settings page reads. |
+| Console link | `deepseekAccount.getState().links.usageUrl`. |
+| Estimated spend | Configured per-million-token prices applied to input, output, cache-read, and cache-write buckets, times `peakMultiplier` during peak hours. This is an estimate, **not** a platform invoice. |
+
+The browser calls one same-origin, owner-authenticated route,
+`GET /dsh-usage-pill/state`, registered by the Host half. Non-owner requests get `403`; non-GET
+requests get `405`. No Session content leaves the machine, and no Session is resumed or modified.
+
+### Limits
+
+- **Local calendar.** Days start at local midnight on the Host machine, so they match the browser's
+  calendar on a normal Desktop install.
+- **First load.** The initial request rebuilds the seven-day ledger from Session logs once; a very
+  large history makes the first popover a little slower. Live events keep it current afterwards.
+- **Not a quota.** The DeepSeek account API exposes wallet balances, not a token quota or invoice
+  breakdown. The percent and the cost are derived from your budget and prices.
+- **Placement.** The shipped account launcher is one owner-rendered button, so the capsule cannot be
+  appended inside it. It uses `sidebar.footer.action`, the last free slot directly above the account
+  row. That slot shares a nowrap row with the shipped Plugins entry, so the capsule's stylesheet stacks
+  the row into a column.
+- **Signed out or offline.** The capsule shows 未登录 / Signed out or 暂不可用 / Unavailable for the
+  account parts and keeps the local token counts. A failed refresh keeps the last result and marks it
+  stale.
+- **Forked Sessions.** Events inherited from a parent Session are not counted again in the child.
+- **Uninstall.** Removing the bundle removes the capsule, the popover, and the route.
+
+### Development
+
+The plugin is plain JavaScript with no build step:
+
+- `index.js` — the Host half: the seven-day ledger, live folding, balance/link caches, the HTTP route.
+- `client.js` — the browser half: the lazy client module, the capsule, and the portaled popover.
+- `cordis.patch.yml` — the bundle's row and default configuration.
+- `docs/DESIGN.md` — API research and design rationale.
+
+```bash
+node --check index.js
+node --check client.js
+```
+
+The screenshots in this README were rendered from `client.js`'s stylesheet with illustrative data;
+they are previews, not captures of a running session.
+
+### License
+
+[GPL-3.0](LICENSE).
+
+---
+
+## 中文
+
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件：在左侧栏底部、登录账号行
+的正上方加入一个胶囊，显示**今日 token 用量、DeepSeek 钱包余额，以及自设预算的进度条**。
+悬停或点击胶囊会弹出**近 7 天面板**：每天用多少 token、估算消费多少，并附上直接打开 DeepSeek
+用量后台的链接。
+
+<img src="docs/images/panel-light-zh.png" alt="侧栏底部的用量胶囊与近 7 天弹窗（浅色主题）" width="760">
+
+<sub>预览图使用插件自身的样式表渲染，数据仅作示意；浅色主题、中文界面。</sub>
+
+### 为什么做这个
+
+DeepSeek Harness 已经按会话记录服务商返回的 token 用量，账户服务也提供钱包余额，但工作时都看不到。
+这个插件把两者放到侧栏一瞥可见的位置，并把本机会话日志汇总成近 7 天视图——不上传任何会话内容，
+也不改动任何会话。
+
+### 功能
+
+- **一瞥即见** — 今日 token 总量、钱包余额、细进度条和使用百分比；进度条到 70% 变琥珀色、90% 变红。
+- **近 7 天弹窗** — 每天一条 token 横向条形图、当天估算消费，以及一周合计。今天高亮，昨天与日期
+  区间有明确标注。
+- **用量后台链接** — 新标签页打开当前账号的 DeepSeek 用量页面。
+- **克制的悬停** — 停留 300ms 才打开，鼠标扫过侧栏底部不会闪出面板；点击可固定。点击外部、按
+  Escape 或移出面板即关闭。
+- **贴合原生界面** — 颜色、边框、阴影全部使用宿主 `--dsw-*` 主题 token，浅色、深色及未来主题无需
+  额外 CSS；侧栏收起时显示 36px 的进度环。
+- **中英双语** — 跟随宿主语言。
+- **本地优先** — 用量来自本机会话日志加实时 `session/event` 更新；只向账户服务读取余额和后台链接，
+  不上传任何内容。
+
+### 安装
+
+需要 DeepSeek Harness `^0.2.3-alpha.2`（Desktop 或带账户服务的 Web profile），并登录 DeepSeek
+账号以显示余额与后台链接；未登录时仍显示本地 token 用量。
+
+**从 GitHub 安装（Desktop）**
+
+1. 打开 **Plugins → Add plugin**。
+2. 填入仓库地址：`https://github.com/espREssOOOHHH/dsh-pill-usage`。
+3. 点击 **Install**，启用 **用量与预算胶囊**，然后刷新页面（⌘R / Ctrl+R）。
+
+**从本地克隆安装**
+
+```bash
+git clone https://github.com/espREssOOOHHH/dsh-pill-usage.git
+```
+
+在 **Plugins → Add plugin → 本地目录路径** 中选择克隆下来的目录。CLI 管理的 profile 也可以直接写
+依赖与 bundle 列表：
+
+```jsonc
+// ~/.dsh/profiles/<name>/package.json
+{
+  "dependencies": {
+    "@local/dsh-usage-pill": "file:/绝对路径/dsh-pill-usage"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@local/dsh-usage-pill"]
+    }
+  }
+}
+```
+
+然后重启该 profile。Desktop 的 profile 名为 `desktop`，请使用 Desktop 自带的命令或 Plugins 页面，
+不要用 npm 全局 CLI 修改它。
+
+### 使用
+
+胶囊位于 **Plugins** 行与账号行之间：
+
+- **今日** — 本地零点以来的 token 用量：输入 + 输出 + 缓存读取 + 缓存写入。悬停胶囊可看精确拆分。
+- **余额** — 配置币种下的 DeepSeek 预付钱包余额。
+- **进度条** — 用余额与你设置的 `budget` 比较，**不是**平台的 token 配额；所以文案写作「预算」。
+- **弹窗** — 悬停 300ms 或点击打开；每行显示日期、相对 token 条形图、精确 token 数与估算消费。
+  底部是余额和「DeepSeek 用量后台 ↗」链接。
+
+键盘：Tab 聚焦胶囊，Enter/空格打开，Escape 关闭；关闭时若焦点在面板内会还给胶囊。
+
+### 配置
+
+在 profile patch 的 bundle 行上配置，全部可选：
+
+```yaml
+- id: dsh-usage-pill
+  name: '@local/dsh-usage-pill'
+  config:
+    budget: 100        # 进度条使用的自设预算，单位为 currency
+    currency: CNY      # CNY 或 USD
+    refreshSeconds: 60 # 轮询间隔，限制在 15–600 秒
+    prices:            # 闲时单价，单位：currency / 百万 token
+      input: 1         #   未命中缓存的输入
+      output: 4
+      cacheRead: 0.02  #   命中缓存的输入
+      cacheWrite: 1
+    peakMultiplier: 2  # 高峰时段倍率（DeepSeek 官方为 2）
+```
+
+默认值采用官方 `deepseek-flash` 闲时价格：人民币 `1 / 4 / 0.02 / 1`，美元
+`0.15 / 0.6 / 0.003 / 0.15`（每百万 token，见
+[官方价格页](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)）。使用
+`deepseek-v4-pro` 或不同套餐时请覆盖 `prices`。把某一项设为 `0` 可停止估算该类 token。
+
+高峰时段为北京时间周一至周五 09:00–12:00、14:00–18:00，周末为闲时；未建模中国法定节假日，因此
+节假日的工作日会按高峰价估算。
+
+当 `budget` 为 `0`、钱包币种与 `currency` 不匹配或没有钱包时，进度条隐藏，余额仍会显示。
+
+### 数据口径
+
+| 数值 | 来源 |
+|---|---|
+| 今日 / 每日 token | 窗口内所有活跃会话：`sessionController.list()`、实时会话存储或 `sessionQuery.readSession()`，以及实时 `session/event` 更新。服务商返回的 `usage` 按宿主 `tokenUsage` 的方式折叠：同一步骤的新样本替换旧样本，重试保留上一次并累加新请求。 |
+| 钱包余额 | `deepseekAccount.getBalance()`，与「设置 → 账户」读取的是同一个预付钱包。 |
+| 后台链接 | `deepseekAccount.getState().links.usageUrl`。 |
+| 估算消费 | 按配置的百万 token 单价乘以输入、输出、缓存读取、缓存写入用量，高峰时段再乘 `peakMultiplier`。这是估算，**不是**平台账单。 |
+
+浏览器只调用一个同源、仅 owner 可访问的路由 `GET /dsh-usage-pill/state`；非 owner 返回 `403`，
+非 GET 返回 `405`。会话内容不会离开本机，也不会恢复或修改任何会话。
+
+### 限制
+
+- **本地日历** — 以 Host 机器的本地零点划分，正常 Desktop 安装下与浏览器日历一致。
+- **首次加载** — 第一次请求会从会话日志重建近 7 天账本，历史很大时首个弹窗稍慢；之后靠实时事件保持更新。
+- **不是配额** — DeepSeek 账户接口只提供钱包余额，没有 token 配额或账单明细；百分比和消费都由预算与单价推导。
+- **位置** — 官方账号入口是一个整体按钮，无法在内部追加内容，因此使用账号行正上方的
+  `sidebar.footer.action` 槽位；该槽位与官方 Plugins 行共享一个不换行的 flex 行，所以插件样式把该行改为纵向排列。
+- **未登录或离线** — 账户相关区域显示「未登录」或「暂不可用」，本地 token 照常显示；刷新失败时保留上次结果并标记为过期。
+- **分叉会话** — 从父会话继承的事件不会在子会话中重复计数。
+- **卸载** — 移除 bundle 会同时移除胶囊、弹窗和路由。
+
+### 开发
+
+插件是纯 JavaScript，无构建步骤：
+
+- `index.js` — Host 端：七日账本、实时折叠、余额/链接缓存、HTTP 路由。
+- `client.js` — 浏览器端：懒加载客户端模块、胶囊、portal 弹窗。
+- `cordis.patch.yml` — bundle 行与默认配置。
+- `docs/DESIGN.md` — API 调研与设计说明。
+
+```bash
+node --check index.js
+node --check client.js
+```
+
+README 中的截图由 `client.js` 的样式表渲染，数据仅作示意，不是真实会话的屏幕截图。
+
+### 许可
+
+[GPL-3.0](LICENSE)。
