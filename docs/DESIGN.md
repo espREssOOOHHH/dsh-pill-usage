@@ -1,6 +1,6 @@
 # 设计调研：侧栏底部「用量与预算」胶囊
 
-本文记录在 DSH 0.2.3-alpha.2（Desktop，profile `desktop`）上实现该插件前的调研结论与设计取舍。
+本文记录最初在 DSH 0.2.3-alpha.2（Desktop，profile `desktop`）上实现该插件前的调研结论与设计取舍；0.1.1 已适配 DSH 0.3.0-rc.1。
 
 ## 1. 结论
 
@@ -13,9 +13,9 @@
 
 | 事实 | 值 |
 |---|---|
-| 运行版本 | `0.2.3-alpha.2`（`cordis_inspect` Host `Runtime.getVersion`） |
+| 运行版本 | `0.3.0-rc.1`（0.1.1 验证；最初为 `0.2.3-alpha.2`） |
 | 安装形态 | Desktop（`app.asar`），profile 目录 `/Users/lhuna/.dsh/profiles/desktop` |
-| 版本声明 | `engines.dsh: "^0.2.3-alpha.2"` |
+| 版本声明 | `engines.dsh: "^0.2.3-alpha.2 || ^0.3.0-rc.1"` |
 | 客户端平台 | `dsh.client.platform: "web"`（Desktop 的 Web GUI） |
 
 ## 3. Slot 调研
@@ -32,7 +32,7 @@
 
 布局依据：`ui-sidebar/src/client/SidebarRoot.tsx` 的 `footArea` 先渲染 `footerActions`（`sidebar.footer.action`），再渲染 `settingsArea`（`sidebar.settings`）；`ui-settings-general/src/client/SettingsRoot.tsx` 在 `settingsArea` 内先渲染 `settings.notice`，再渲染 `settings.launcher`（登录名）与连接状态。
 
-slot 渲染器会在每个 slot 外再包一层 `div[data-slot="<key>"]`（`display:contents`），因此胶囊的 `:has()` 选择器必须写成 `div:has(> [data-slot='sidebar.footer.action'] > .dsh-usage-pill-root)`，命中真正的 flex 父级。
+slot 渲染器会在每个 slot 外再包一层 `div[data-slot="<key>"]`（`display:contents`）；自 0.2.3-alpha.2 起，list slot 的每个 winner 还会多一层 `[data-slot-item]`（同样是 `display:contents`）。因此胶囊的 `:has()` 选择器写成 `div:has(> [data-slot='sidebar.footer.action'] .dsh-usage-pill-root)`，用后代匹配兼容有无 `[data-slot-item]` 的两种结构，并命中真正的 flex 父级。
 
 折叠为 56px 导航栏时，胶囊改为 36px 的环形进度按钮（`title` / `aria-label` 带完整数值），点击同样弹出 7 天面板。
 
@@ -166,3 +166,10 @@ cost(day) = (input × price.input + output × price.output
 - 更长周期（30 天）与按模型拆分（需要把模型名一并折叠）。
 - 用平台官方账单/用量 API 替代估算（若未来开放）。
 - 预算告警、Settings 卡片编辑预算与单价。
+
+## 12. DSH 0.3 兼容性（0.1.1）
+
+- **版本门禁**：`engines.dsh` 从 `^0.2.3-alpha.2` 放宽为 `^0.2.3-alpha.2 || ^0.3.0-rc.1`。0.3.0-rc.1 是预发布版本，`>=0.2.3-alpha.2 <0.4.0` 这类范围在 semver 默认规则下不会包含它，所以必须显式写出 0.3 的预发布比较项。
+- **DOM**：0.3 的 list slot 仍把每个 winner 包进 `[data-slot-item]`；胶囊的 `:has()` 选择器改为后代匹配，兼顾 0.2 与 0.3。
+- **运行时**：客户端已运行在 React 19，组件只使用 `useState/useEffect/useLayoutEffect/useCallback/useRef` 与 `createPortal`，没有使用 React 19 移除的 API。
+- **Host API**：`sessionController.list`、`sessionQuery.readSession`、`sessions.get`、`webServer.register`、`deepseekAccount.getBalance/getState` 在 0.3.0-rc.1 的签名与返回结构与插件读取的字段一致；余额钱包字段仍为 `{ currency, balance }`。

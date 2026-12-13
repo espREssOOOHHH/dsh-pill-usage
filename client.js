@@ -788,15 +788,17 @@ window.__ModuleLoader__.load({
 
     const STYLES = `
       /* The footer-action slot is one nowrap flex row shared with the shipped
-         Plugins row, which claims 100% width. Every slot sits inside a
-         div[data-slot] anchor with display:contents, so the flex parent is the
-         anchor's parent. Stack that parent so both entries keep their native
-         width: full rows while expanded, centered boxes in the rail. */
-      div:has(> [data-slot='sidebar.footer.action'] > .dsh-usage-pill-root) {
+         Plugins row, which claims 100% width. The slot outlet sits directly in
+         that flex container; since 0.2.3-alpha.2 each list winner is wrapped in
+         a display:contents [data-slot-item] root. A descendant match keeps this
+         working with and without that wrapper. Stack the outlet's parent so
+         both entries keep their native width: full rows while expanded,
+         centered boxes in the rail. */
+      div:has(> [data-slot='sidebar.footer.action'] .dsh-usage-pill-root) {
         flex-direction: column;
         align-items: stretch;
       }
-      div:has(> [data-slot='sidebar.footer.action'] > .dsh-usage-pill-rail-root) {
+      div:has(> [data-slot='sidebar.footer.action'] .dsh-usage-pill-rail-root) {
         flex-direction: column;
         align-items: center;
       }

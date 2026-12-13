@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-usage-pill",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Seven-day token usage, estimated spend, and account budget capsule at the sidebar foot.",
   "type": "module",
   "exports": {
@@ -19,7 +19,7 @@
     "README.md"
   ],
   "engines": {
-    "dsh": "^0.2.3-alpha.2"
+    "dsh": "^0.2.3-alpha.2 || ^0.3.0-rc.1"
   },
   "dsh": {
     "bundle": {
