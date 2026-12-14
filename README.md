@@ -46,7 +46,7 @@ Session content or changing any Session.
 
 ### Install
 
-Requires DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1` (tested on 0.3.0-rc.1; Desktop or any Web
+Requires DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1` (tested on 0.3.0-rc.2; Desktop or any Web
 profile with the account service), and a signed-in DeepSeek account for the balance and console link.
 Token usage still appears when signed out.
 
@@ -220,7 +220,7 @@ DeepSeek Harness 已经按会话记录服务商返回的 token 用量，账户�
 
 ### 安装
 
-需要 DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1`（已在 0.3.0-rc.1 上验证；Desktop 或带账户
+需要 DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1`（已在 0.3.0-rc.2 上验证；Desktop 或带账户
 服务的 Web profile），并登录 DeepSeek 账号以显示余额与后台链接；未登录时仍显示本地 token 用量。
 
 **从 GitHub 安装（Desktop）**
