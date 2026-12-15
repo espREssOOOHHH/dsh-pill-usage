@@ -1,7 +1,7 @@
 {
   "name": "@local/dsh-usage-pill",
-  "version": "0.1.1",
-  "description": "Seven-day token usage, estimated spend, and account budget capsule at the sidebar foot.",
+  "version": "0.2.0",
+  "description": "Seven-day token usage, estimated spend, account budget, and OpenCode Go quota capsule at the sidebar foot.",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -45,6 +45,8 @@
     "dsh",
     "dsh-plugin",
     "token-usage",
-    "budget"
+    "budget",
+    "opencode-go",
+    "quota"
   ]
 }

@@ -174,3 +174,13 @@ cost(day) = (input × price.input + output × price.output
 - **运行时**：客户端已运行在 React 19，组件只使用 `useState/useEffect/useLayoutEffect/useCallback/useRef` 与 `createPortal`，没有使用 React 19 移除的 API。
 - **Host API**：`sessionController.list`、`sessionQuery.readSession`、`sessions.get`、`webServer.register`、`deepseekAccount.getBalance/getState` 在 0.3.0-rc.1 / rc.2 的签名与返回结构与插件读取的字段一致；余额钱包字段仍为 `{ currency, balance }`。
 - **rc.2 复核**：`0.3.0-rc.1 → rc.2` 的升级指南只涉及 CUA 相关变更（`cua-bundle-retired`、`cua-native-cleanup`），与插件使用的 Host API、Slot、主题 token 无关；插件行与客户端 Slot 在 rc.2 上均为 active。
+
+## 13. OpenCode Go 页签（0.2.0）
+
+- **目标**：同一胶囊里切换查看第三方服务用量，首个服务是 OpenCode Go，重点是 5 小时滚动窗口。
+- **入口**：弹窗顶部一个双段开关（DeepSeek ｜ OpenCode Go，`role=radiogroup`，左右方向键切换）。选择写入 `localStorage['dsh-usage-pill.source']`，收起状态的胶囊跟随该选择：Go 页签下第一行显示「Go · 5h」、滚动窗口百分比，右侧是重置倒计时（或「已达上限」/「未配置」）；进度条与阈值和 DeepSeek 页签一致（70% 琥珀、90% 红）；折叠导航栏的圆环同样取滚动窗口百分比。
+- **Go 面板结构**：主视觉只放 5 小时窗口——大号百分比、8px 进度条、倒计时一行；下面两行「本周 / 本月」（标签 ｜ 条 ｜ 百分比，悬停显示重置时间）；底部状态点（正常 / 已达上限 / 密钥问题）+「OpenCode 控制台 ↗」；最后一行说明数据来源与刷新频率。未配置密钥时主视觉显示提示，下面给出填写位置；401 显示「密钥无效」，403 显示服务端原因。
+- **数据**：Host 新增 `GET /dsh-usage-pill/opencode-go`（`auth: 'required'` + owner 校验，仅 GET），代理 `GET https://opencode.ai/inference/go/v1/usage`，Bearer 为 Go 密钥。响应归一化为 `{ status: 'ready', usage: { rolling, weekly, monthly } }`，每个 meter 为 `{ status: 'ok'|'rate-limited', percent: 0–100, resetsAt: ISO }`；失败归一化为 `invalid`（401）、`unentitled`（403，附 `message`）、`unavailable`（网络/格式错误）、`unconfigured`（无密钥，不发起请求）。成功结果缓存 60 秒，失败缓存 15 秒。
+- **密钥解析**：`opencodeGo.apiKeyEnv`（默认 `OPENCODE_GO_API_KEY`）是一个 DSH 凭据引用名，不是密钥本身。Host 每次请求通过 `ctx.credentials.resolve(ref)` 读取；默认的本地凭据存储按「`.credentials.yaml` 的 refs ＞ 启动环境 ＞ 项目 `.env` ＞ `$DSH_HOME/.env`」的顺序取值，所以同一份 `OPENCODE_GO_API_KEY` 既供 DSH 的 LLM provider 使用，也供胶囊读取。没有 credentials 服务时退回读取进程环境。为兼容同时使用 OpenCode CLI 的人，最后再尝试 `OPENCODE_AUTH_CONTENT`（JSON 中的 `opencode-go` / `opencode`）和 `~/.local/share/opencode/auth.json`（同名字段；`opencodeGo.authFile` 可改路径）。解析结果只在 Host 内使用，缓存按密钥区分（轮换立即失效），密钥不写日志、不下发到浏览器。
+- **轮询**：只在来源选中 Go 时每 60 秒拉一次；切换到 Go、打开弹窗都会立即拉一次（Host 侧缓存 60 秒，不会放大上游请求）。
+- **设计取舍**：参考 OpenCode Console、Vercel Usage、Claude 用量页的「一个主数字 + 一条进度条 + 次级条目」结构；不做折线图或多序列图，三个 meter 用横向条最直观，也和现有 7 天条形图视觉一致。颜色全部沿用 `--dsw-alias-*` token。

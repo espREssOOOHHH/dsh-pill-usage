@@ -29,6 +29,9 @@ Session content or changing any Session.
   percentage. The bar turns amber at 70% and red at 90%.
 - **Seven-day popover** — a per-day token bar chart, per-day estimated spend, and the week's totals.
   Today is highlighted; yesterday and the current range are labeled.
+- **OpenCode Go tab** — a two-segment switch at the top of the popover flips to OpenCode Go: the 5-hour
+  rolling meter is the hero (percentage, bar, reset countdown), with weekly and monthly rows below. The
+  collapsed capsule follows the selected tab and remembers it.
 - **Console link** — opens the signed-in account's DeepSeek usage page in a new tab.
 - **Hover with intent** — opens after 300 ms, so moving the pointer past the footer does not flash the
   panel. Click to pin it. Outside click, Escape, or leaving the panel closes it.
@@ -36,7 +39,9 @@ Session content or changing any Session.
   dark, and future themes work without extra CSS. The collapsed rail shows a 36 px progress ring.
 - **Bilingual** — Chinese and English strings follow the host locale.
 - **Local-first** — usage is folded from local Session logs plus live `session/event` updates. Only the
-  wallet balance and the console URL are read from the account service; nothing is uploaded.
+  wallet balance and the console URL are read from the account service. The Go tab requests the
+  OpenCode usage endpoint with the key from an environment-shaped DSH credential reference; Session
+  content is never uploaded.
 
 ### Screenshots
 
@@ -48,7 +53,8 @@ Session content or changing any Session.
 
 Requires DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1` (tested on 0.3.0-rc.2; Desktop or any Web
 profile with the account service), and a signed-in DeepSeek account for the balance and console link.
-Token usage still appears when signed out.
+Token usage still appears when signed out. The OpenCode Go tab is optional and needs an
+`OPENCODE_GO_API_KEY` credential reference (see [Configuration](#configuration)).
 
 **From GitHub — Desktop**
 
@@ -99,9 +105,14 @@ The capsule sits between the **Plugins** row and the account row:
   quota. The caption reads 预算 / Budget for that reason.
 - **Popover** — hover for 300 ms or click. Each row shows the local date, a relative token bar, the
   exact token count, and the estimated cost. The footer shows the balance and the console link.
+- **OpenCode Go tab** — the **DeepSeek ｜ OpenCode Go** switch at the top of the popover changes the
+  source. The 5-hour rolling meter is the hero: a large percentage, a bar, and a reset countdown; the
+  weekly and monthly meters sit below it. The capsule follows the selected source and remembers the
+  choice in `localStorage`; the collapsed rail's ring uses the 5-hour percentage.
 
 Keyboard: Tab to the capsule, Enter/Space to open, Escape to close. Focus returns to the capsule when
-the panel closes and focus was inside it.
+the panel closes and focus was inside it. While the popover is open, Tab reaches the selected segment
+of the source switch and Left/Right move between DeepSeek and OpenCode Go.
 
 ### Configuration
 
@@ -120,7 +131,24 @@ Set these on the bundle row in the profile patch; all fields are optional.
       cacheRead: 0.02  #   cache-hit input
       cacheWrite: 1
     peakMultiplier: 2  # peak-hour multiplier (DeepSeek list price: 2)
+    opencodeGo:        # all fields optional; defaults shown
+      apiKeyEnv: OPENCODE_GO_API_KEY  # DSH credential reference, never the secret itself
+      # authFile: ~/.local/share/opencode/auth.json  # extra OpenCode CLI fallback
+      # usageUrl: https://opencode.ai/inference/go/v1/usage
 ```
+
+The Go key is an environment-shaped DSH credential reference. Put
+`OPENCODE_GO_API_KEY=...` in your launch environment, the project `.env`, or `$DSH_HOME/.env` (or
+save it in DSH's credential store); `apiKeyEnv` only names that reference. The Host reads the value
+through `ctx.credentials.resolve` on every request, so rotating it takes effect without a restart, and
+the value never reaches the browser. With the default reference name, the same entry serves the DSH
+provider and this capsule. For people who run the OpenCode CLI beside DSH, both are additionally tried:
+`OPENCODE_AUTH_CONTENT` and `authFile` (`opencode-go`, then `opencode`).
+
+The Go meters come from `GET https://opencode.ai/inference/go/v1/usage` (`rolling` is the 5-hour
+window). The Host reads them at most once a minute (fifteen seconds after a failure) and never exposes
+the key to the browser; a missing key shows "not configured", a 401 shows "invalid key", and a 403
+shows the server's explanation.
 
 Defaults follow the official `deepseek-flash` off-peak list price:
 CNY `1 / 4 / 0.02 / 1`, USD `0.15 / 0.6 / 0.003 / 0.15` per million tokens
@@ -141,10 +169,12 @@ match `currency`, or no wallet is available.
 | Wallet balance | `deepseekAccount.getBalance()` — the same prepaid wallet the Account settings page reads. |
 | Console link | `deepseekAccount.getState().links.usageUrl`. |
 | Estimated spend | Configured per-million-token prices applied to input, output, cache-read, and cache-write buckets, times `peakMultiplier` during peak hours. This is an estimate, **not** a platform invoice. |
+| OpenCode Go meters | `GET https://opencode.ai/inference/go/v1/usage` with the resolved Go key: `rolling` (5 hours), `weekly`, and `monthly`; each carries `status`, `percent`, and `resetsAt`. |
 
-The browser calls one same-origin, owner-authenticated route,
-`GET /dsh-usage-pill/state`, registered by the Host half. Non-owner requests get `403`; non-GET
-requests get `405`. No Session content leaves the machine, and no Session is resumed or modified.
+The browser calls two same-origin, owner-authenticated routes registered by the Host half:
+`GET /dsh-usage-pill/state` for the DeepSeek ledger and `GET /dsh-usage-pill/opencode-go` for the Go
+meters. Non-owner requests get `403`; non-GET requests get `405`. No Session content leaves the machine,
+and no Session is resumed or modified.
 
 ### Limits
 
@@ -161,6 +191,9 @@ requests get `405`. No Session content leaves the machine, and no Session is res
 - **Signed out or offline.** The capsule shows 未登录 / Signed out or 暂不可用 / Unavailable for the
   account parts and keeps the local token counts. A failed refresh keeps the last result and marks it
   stale.
+- **OpenCode Go.** Its limits are maintained by OpenCode, not DSH; the tab shows the meter snapshot from
+  the API, which may trail an in-flight request. A missing key shows 未配置 / Not set up, a 401 shows
+  密钥无效 / Invalid key, and a 403 shows the server's explanation. The key stays on the Host.
 - **Forked Sessions.** Events inherited from a parent Session are not counted again in the child.
 - **Uninstall.** Removing the bundle removes the capsule, the popover, and the route.
 
@@ -168,8 +201,10 @@ requests get `405`. No Session content leaves the machine, and no Session is res
 
 The plugin is plain JavaScript with no build step:
 
-- `index.js` — the Host half: the seven-day ledger, live folding, balance/link caches, the HTTP route.
-- `client.js` — the browser half: the lazy client module, the capsule, and the portaled popover.
+- `index.js` — the Host half: the seven-day ledger, live folding, balance/link caches, the two HTTP
+  routes, and the OpenCode Go credential-reference lookup.
+- `client.js` — the browser half: the lazy client module, the capsule, the source switch, and the
+  portaled popover.
 - `cordis.patch.yml` — the bundle's row and default configuration.
 - `docs/DESIGN.md` — API research and design rationale.
 
@@ -209,19 +244,23 @@ DeepSeek Harness 已经按会话记录服务商返回的 token 用量，账户�
 - **一瞥即见** — 今日 token 总量、钱包余额、细进度条和使用百分比；进度条到 70% 变琥珀色、90% 变红。
 - **近 7 天弹窗** — 每天一条 token 横向条形图、当天估算消费，以及一周合计。今天高亮，昨天与日期
   区间有明确标注。
+- **OpenCode Go 页签** — 弹窗顶部的 **DeepSeek ｜ OpenCode Go** 开关切换来源：5 小时滚动窗口作为主视觉
+  （百分比、进度条、重置倒计时），下方是本周与本月两行。胶囊跟随所选来源，并把选择记在 `localStorage`；
+  折叠导航栏的圆环也使用 5 小时百分比。
 - **用量后台链接** — 新标签页打开当前账号的 DeepSeek 用量页面。
 - **克制的悬停** — 停留 300ms 才打开，鼠标扫过侧栏底部不会闪出面板；点击可固定。点击外部、按
   Escape 或移出面板即关闭。
 - **贴合原生界面** — 颜色、边框、阴影全部使用宿主 `--dsw-*` 主题 token，浅色、深色及未来主题无需
   额外 CSS；侧栏收起时显示 36px 的进度环。
 - **中英双语** — 跟随宿主语言。
-- **本地优先** — 用量来自本机会话日志加实时 `session/event` 更新；只向账户服务读取余额和后台链接，
-  不上传任何内容。
+- **本地优先** — 用量来自本机会话日志加实时 `session/event` 更新；只向账户服务读取余额和后台链接。
+  Go 页签会用环境变量风格的 DSH 凭据引用，向 OpenCode 用量接口请求额度；会话内容不会上传。
 
 ### 安装
 
 需要 DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1`（已在 0.3.0-rc.2 上验证；Desktop 或带账户
 服务的 Web profile），并登录 DeepSeek 账号以显示余额与后台链接；未登录时仍显示本地 token 用量。
+OpenCode Go 页签为可选项，需要 `OPENCODE_GO_API_KEY` 凭据引用（见[配置](#配置)）。
 
 **从 GitHub 安装（Desktop）**
 
@@ -264,8 +303,11 @@ git clone https://github.com/espREssOOOHHH/dsh-pill-usage.git
 - **进度条** — 用余额与你设置的 `budget` 比较，**不是**平台的 token 配额；所以文案写作「预算」。
 - **弹窗** — 悬停 300ms 或点击打开；每行显示日期、相对 token 条形图、精确 token 数与估算消费。
   底部是余额和「DeepSeek 用量后台 ↗」链接。
+- **OpenCode Go 页签** — 弹窗顶部的来源开关切到 OpenCode Go 后，5 小时滚动窗口是主视觉，下面是本周与本月；
+  底部有状态点与「OpenCode 控制台 ↗」链接。
 
-键盘：Tab 聚焦胶囊，Enter/空格打开，Escape 关闭；关闭时若焦点在面板内会还给胶囊。
+键盘：Tab 聚焦胶囊，Enter/空格打开，Escape 关闭；关闭时若焦点在面板内会还给胶囊。弹窗打开时，Tab 可到
+来源开关的当前选中段，左右方向键在 DeepSeek 与 OpenCode Go 之间切换。
 
 ### 配置
 
@@ -284,7 +326,21 @@ git clone https://github.com/espREssOOOHHH/dsh-pill-usage.git
       cacheRead: 0.02  #   命中缓存的输入
       cacheWrite: 1
     peakMultiplier: 2  # 高峰时段倍率（DeepSeek 官方为 2）
+    opencodeGo:        # 字段全部可选，下面为默认值
+      apiKeyEnv: OPENCODE_GO_API_KEY  # DSH 凭据引用名，不是密钥本身
+      # authFile: ~/.local/share/opencode/auth.json  # OpenCode CLI 的额外回退
+      # usageUrl: https://opencode.ai/inference/go/v1/usage
 ```
+
+Go 密钥通过环境变量风格的 DSH 凭据引用读取：把 `OPENCODE_GO_API_KEY=...` 放进启动环境、项目的
+`.env` 或 `$DSH_HOME/.env`（或存进 DSH 凭据库），`apiKeyEnv` 只写这个引用名。Host 每次请求都会通过
+`ctx.credentials.resolve` 解析，因此轮换密钥无需重启，密钥也不会下发到浏览器。使用默认引用名时，DSH
+的 LLM provider 与这个胶囊共用同一份凭据。若本机同时使用 OpenCode CLI，还会额外尝试
+`OPENCODE_AUTH_CONTENT` 与 `authFile`（先 `opencode-go`，再 `opencode`）。
+
+Go 用量来自 `GET https://opencode.ai/inference/go/v1/usage`（`rolling` 即 5 小时窗口）。Host 端最多
+每分钟读取一次（失败后 15 秒），密钥不会下发到浏览器；缺少密钥显示「尚未配置」，401 显示「密钥无效」，403
+显示服务端给出的原因。
 
 默认值采用官方 `deepseek-flash` 闲时价格：人民币 `1 / 4 / 0.02 / 1`，美元
 `0.15 / 0.6 / 0.003 / 0.15`（每百万 token，见
@@ -304,9 +360,11 @@ git clone https://github.com/espREssOOOHHH/dsh-pill-usage.git
 | 钱包余额 | `deepseekAccount.getBalance()`，与「设置 → 账户」读取的是同一个预付钱包。 |
 | 后台链接 | `deepseekAccount.getState().links.usageUrl`。 |
 | 估算消费 | 按配置的百万 token 单价乘以输入、输出、缓存读取、缓存写入用量，高峰时段再乘 `peakMultiplier`。这是估算，**不是**平台账单。 |
+| OpenCode Go 用量 | 用解析出的 Go 密钥请求 `GET https://opencode.ai/inference/go/v1/usage`：`rolling`（5 小时）、`weekly`、`monthly`，各自带 `status`、`percent`、`resetsAt`。 |
 
-浏览器只调用一个同源、仅 owner 可访问的路由 `GET /dsh-usage-pill/state`；非 owner 返回 `403`，
-非 GET 返回 `405`。会话内容不会离开本机，也不会恢复或修改任何会话。
+浏览器调用 Host 端注册的两个同源、仅 owner 可访问的路由：DeepSeek 账本
+`GET /dsh-usage-pill/state` 与 Go 用量 `GET /dsh-usage-pill/opencode-go`。非 owner 返回 `403`，非 GET
+返回 `405`。会话内容不会离开本机，也不会恢复或修改任何会话。
 
 ### 限制
 
@@ -316,6 +374,8 @@ git clone https://github.com/espREssOOOHHH/dsh-pill-usage.git
 - **位置** — 官方账号入口是一个整体按钮，无法在内部追加内容，因此使用账号行正上方的
   `sidebar.footer.action` 槽位；该槽位与官方 Plugins 行共享一个不换行的 flex 行，所以插件样式把该行改为纵向排列。
 - **未登录或离线** — 账户相关区域显示「未登录」或「暂不可用」，本地 token 照常显示；刷新失败时保留上次结果并标记为过期。
+- **OpenCode Go** — 限额由 OpenCode 维护，不是 DSH；页签显示接口返回的额度快照，可能略滞后于正在进行中的请求。
+  缺少密钥显示「未配置」，401 显示「密钥无效」，403 显示服务端给出的原因；密钥始终留在 Host。
 - **分叉会话** — 从父会话继承的事件不会在子会话中重复计数。
 - **卸载** — 移除 bundle 会同时移除胶囊、弹窗和路由。
 
@@ -323,8 +383,8 @@ git clone https://github.com/espREssOOOHHH/dsh-pill-usage.git
 
 插件是纯 JavaScript，无构建步骤：
 
-- `index.js` — Host 端：七日账本、实时折叠、余额/链接缓存、HTTP 路由。
-- `client.js` — 浏览器端：懒加载客户端模块、胶囊、portal 弹窗。
+- `index.js` — Host 端：七日账本、实时折叠、余额/链接缓存、两条 HTTP 路由，以及 OpenCode Go 的凭据引用解析。
+- `client.js` — 浏览器端：懒加载客户端模块、胶囊、来源开关、portal 弹窗。
 - `cordis.patch.yml` — bundle 行与默认配置。
 - `docs/DESIGN.md` — API 调研与设计说明。
 

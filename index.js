@@ -1,3 +1,7 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 /**
  * Host half of the dsh-usage-pill bundle: folds committed Session events into
  * the seven-day token and estimated-spend ledger served to the sidebar capsule.
@@ -12,7 +16,12 @@
  *
  * One authenticated, owner-only route, GET /dsh-usage-pill/state, serves the
  * ledger with the wallet balances and the account usage link; other methods get
- * 405. The browser half (`client.js`) renders the capsule and seven-day popover.
+ * 405. A second owner-only route, GET /dsh-usage-pill/opencode-go, proxies the
+ * OpenCode Go usage meters (5-hour rolling, weekly, monthly) with the Go key
+ * resolved from a DSH credential reference (an env-shaped name such as
+ * `OPENCODE_GO_API_KEY`) or OpenCode's own auth file; the key itself never
+ * leaves the Host. The browser half (`client.js`) renders the capsule, the
+ * source switch, and the two popover views.
  */
 
 /** Same-origin route the browser half polls. */
@@ -21,6 +30,16 @@ const STATE_PATH = '/dsh-usage-pill/state'
 const WINDOW_DAYS = 7
 /** One local calendar day in milliseconds; calendar arithmetic uses Date, not this. */
 const DAY_MS = 86_400_000
+/** Same-origin route serving the OpenCode Go usage meters. */
+const OPENCODE_PATH = '/dsh-usage-pill/opencode-go'
+/** Official OpenCode Go usage endpoint; `opencodeGo.usageUrl` may override it. */
+const OPENCODE_USAGE_URL = 'https://opencode.ai/inference/go/v1/usage'
+/** DSH credential reference the Go key is read from by default. */
+const DEFAULT_OPENCODE_KEY_ENV = 'OPENCODE_GO_API_KEY'
+/** How long a successful Go usage read is served from cache. */
+const OPENCODE_TTL_MS = 60_000
+/** How long a failed Go usage read is served from cache, so polls do not hammer. */
+const OPENCODE_ERROR_TTL_MS = 15_000
 
 /**
  * Create the fold state of one Session.
@@ -245,6 +264,163 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
+/**
+ * Read the API key from one OpenCode auth entry, which may be a bare string
+ * or an object with a `key` field.
+ * @param entry - one `auth.json` provider entry.
+ * @returns the trimmed key, or an empty string.
+ */
+function opencodeKeyOf(entry) {
+  if (typeof entry === 'string') return entry.trim()
+  if (entry !== null && typeof entry === 'object' && typeof entry.key === 'string') return entry.key.trim()
+  return ''
+}
+
+/**
+ * Expand a leading `~` or `~/` in a configured file path.
+ * @param file - path from config.
+ * @returns the path with the home directory expanded.
+ */
+function expandHome(file) {
+  if (file === '~') return os.homedir()
+  if (file.startsWith('~/')) return path.join(os.homedir(), file.slice(2))
+  return file
+}
+
+/**
+ * Whether `value` can name a DSH credential reference. The grammar matches
+ * `@deepseek-ai/dsh-credentials`: a POSIX shell identifier.
+ * @param value - candidate reference name.
+ * @returns true when the name can be passed to `ctx.credentials.resolve`.
+ */
+function isCredentialRef(value) {
+  return typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)
+}
+
+/**
+ * Resolve the OpenCode Go key without ever logging it. The primary source is
+ * the DSH credential reference named by `opencodeGo.apiKeyEnv` (default
+ * `OPENCODE_GO_API_KEY`): `ctx.credentials.resolve` gives the stored value
+ * first, then the launch environment, the project `.env`, and `$DSH_HOME/.env`.
+ * That is the same lookup the DSH LLM provider uses for `apiKeyEnv`, so one
+ * entry serves both. When no credentials service is mounted, read the launch
+ * environment directly. Finally, for people who run the OpenCode CLI beside
+ * DSH, fall back to `OPENCODE_AUTH_CONTENT` and OpenCode's own `auth.json`.
+ * @param ctx - Host plugin context (for the optional credentials service).
+ * @param config - the row's `opencodeGo` config.
+ * @returns the key, or an empty string when none is configured.
+ */
+async function resolveOpencodeKey(ctx, config) {
+  const keyEnv = isCredentialRef(config?.apiKeyEnv)
+    ? config.apiKeyEnv
+    : DEFAULT_OPENCODE_KEY_ENV
+  const credentials = ctx.get('credentials')
+  let serviceAnswered = false
+  if (credentials !== undefined && typeof credentials.resolve === 'function') {
+    try {
+      const hit = await credentials.resolve(keyEnv)
+      serviceAnswered = true
+      const stored = typeof hit?.value === 'string' ? hit.value.trim() : ''
+      if (stored !== '') return stored
+    } catch (error) {
+      // A broken store must not turn the whole capsule into an error; log the
+      // reference name only and fall back to the launch environment.
+      console.error('[dsh-usage-pill] credential lookup failed', {
+        ref: keyEnv,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  const env = typeof process === 'undefined' ? {} : process.env ?? {}
+  // With a credentials service mounted, its answer is authoritative: an unset
+  // reference is not re-read from the launch environment here (the local
+  // store already layers that environment, .env files, and its stored keys).
+  if (!serviceAnswered) {
+    const fromEnv = String(env[keyEnv] ?? '').trim()
+    if (fromEnv !== '') return fromEnv
+  }
+  const content = String(env.OPENCODE_AUTH_CONTENT ?? '').trim()
+  if (content !== '') {
+    try {
+      const parsed = JSON.parse(content)
+      const key = opencodeKeyOf(parsed?.['opencode-go']) || opencodeKeyOf(parsed?.opencode)
+      if (key !== '') return key
+    } catch {
+      // Malformed JSON in the variable: fall through to the auth file.
+    }
+  }
+  const file = typeof config?.authFile === 'string' && config.authFile.trim() !== ''
+    ? expandHome(config.authFile.trim())
+    : path.join(os.homedir(), '.local', 'share', 'opencode', 'auth.json')
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return opencodeKeyOf(parsed?.['opencode-go']) || opencodeKeyOf(parsed?.opencode)
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Clamp one usage percentage to the 0–100 whole numbers the Go API promises.
+ * @param value - raw `percent` field.
+ * @returns an integer between 0 and 100.
+ */
+function clampPercent(value) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return 0
+  return Math.min(100, Math.max(0, Math.round(number)))
+}
+
+/**
+ * Normalize one Go usage meter.
+ * @param raw - one `usage` entry from the Go API.
+ * @returns `{ status, percent, resetsAt }`, or null when absent.
+ */
+function opencodeMeter(raw) {
+  if (raw === null || typeof raw !== 'object') return null
+  return {
+    status: raw.status === 'rate-limited' ? 'rate-limited' : 'ok',
+    percent: clampPercent(raw.percent),
+    resetsAt: typeof raw.resetsAt === 'string' ? raw.resetsAt : null,
+  }
+}
+
+/**
+ * Fetch the Go usage meters with the caller's key.
+ * @param key - OpenCode Go API key.
+ * @param url - usage endpoint.
+ * @returns a normalized snapshot; `invalid` for 401, `unentitled` for 403.
+ */
+async function readOpencodeUsage(key, url) {
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (response.status === 401) return { status: 'invalid' }
+  if (response.status === 403) {
+    let message
+    try {
+      const body = await response.json()
+      message = typeof body?.error?.message === 'string' ? body.error.message : undefined
+    } catch {
+      // The status alone is enough to explain the case.
+    }
+    return { status: 'unentitled', message }
+  }
+  if (!response.ok) throw new Error(`Go usage HTTP ${String(response.status)}`)
+  const body = await response.json()
+  const usage = body?.usage
+  if (usage === null || typeof usage !== 'object') throw new Error('Go usage response has no meters')
+  const meters = {
+    rolling: opencodeMeter(usage.rolling),
+    weekly: opencodeMeter(usage.weekly),
+    monthly: opencodeMeter(usage.monthly),
+  }
+  if (meters.rolling === null) throw new Error('Go usage response has no rolling meter')
+  return { status: 'ready', usage: meters }
+}
+
 /** Services this Host half reads. */
 export const inject = ['sessionController', 'sessionQuery', 'sessions', 'webServer']
 
@@ -293,8 +469,9 @@ function priceOf(value, fallback) {
  * while building a snapshot yields a 500 response. The route and the event
  * subscription are disposed with the plugin.
  * @param ctx - the Host plugin context; services are read through `ctx.get`.
- * @param config - row config: `budget`, `currency`, `refreshSeconds`, `prices`
- *   and `peakMultiplier`; unset or invalid values fall back to the defaults.
+ * @param config - row config: `budget`, `currency`, `refreshSeconds`, `prices`,
+ *   `peakMultiplier`, and `opencodeGo` (`apiKeyEnv`, `authFile`, `usageUrl`);
+ *   unset or invalid values fall back to the defaults.
  */
 export function apply(ctx, config) {
   const currency = config?.currency === 'USD' ? 'USD' : 'CNY'
@@ -320,6 +497,12 @@ export function apply(ctx, config) {
     : 60
 
   const account = ctx.get('deepseekAccount')
+  const opencodeUrl = typeof config?.opencodeGo?.usageUrl === 'string'
+    && /^https?:\/\//i.test(config.opencodeGo.usageUrl)
+    ? config.opencodeGo.usageUrl
+    : OPENCODE_USAGE_URL
+  /** Last Go usage read: `{ at, key, value }`, keyed by the resolved secret. */
+  let opencodeCache = { at: 0, key: '', value: null }
   const todayStart = startOfDay(Date.now())
   const state = {
     todayStart,
@@ -603,6 +786,91 @@ export function apply(ctx, config) {
     }
   }
 
+  /**
+   * Serve the OpenCode Go usage meters from cache, refreshing them at most once
+   * per minute (fifteen seconds after a failure). The key is resolved on every
+   * request, so rotating the DSH credential takes effect without a restart; a
+   * different key also invalidates the cache. `unconfigured` is never fetched.
+   * @returns the normalized snapshot with an `updatedAt` watermark.
+   */
+  async function readOpencode() {
+    let key
+    try {
+      key = await resolveOpencodeKey(ctx, config?.opencodeGo)
+    } catch (error) {
+      console.error('[dsh-usage-pill] OpenCode Go key lookup failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return { status: 'unavailable', updatedAt: Date.now() }
+    }
+    if (key === '') {
+      opencodeCache = { at: 0, key: '', value: null }
+      return { status: 'unconfigured', updatedAt: Date.now() }
+    }
+    const ttl = opencodeCache.value !== null && opencodeCache.value.status === 'ready'
+      ? OPENCODE_TTL_MS
+      : OPENCODE_ERROR_TTL_MS
+    if (opencodeCache.key === key
+      && opencodeCache.value !== null
+      && Date.now() - opencodeCache.at < ttl) return opencodeCache.value
+    let value
+    try {
+      const fresh = await readOpencodeUsage(key, opencodeUrl)
+      value = { ...fresh, updatedAt: Date.now() }
+    } catch (error) {
+      console.error('[dsh-usage-pill] OpenCode Go usage read failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      value = { status: 'unavailable', updatedAt: Date.now() }
+    }
+    opencodeCache = { at: Date.now(), key, value }
+    return value
+  }
+
+  /**
+   * Enforce the shared route guard: only the owner may read, and only with GET.
+   * A non-owner gets 403 and a non-GET gets 405 with `allow: GET`.
+   * @param req - incoming HTTP request.
+   * @param res - response to write the refusal to.
+   * @param peer - authenticated peer.
+   * @returns true when the caller may proceed to the route body.
+   */
+  function allowOwnerGet(req, res, peer) {
+    if (peer?.principal.kind !== 'owner') {
+      sendJson(res, 403, { error: 'forbidden' })
+      return false
+    }
+    if (req.method !== 'GET') {
+      res.setHeader('allow', 'GET')
+      sendJson(res, 405, { error: 'method-not-allowed' })
+      return false
+    }
+    return true
+  }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    auth: 'required',
+    path: OPENCODE_PATH,
+    /**
+     * Answer one Go usage request: owner only, GET only, JSON only.
+     * @param req - incoming HTTP request.
+     * @param res - response written through `sendJson`.
+     * @param peer - authenticated peer; `principal.kind` must be `owner`.
+     */
+    handler: async (req, res, peer) => {
+      if (!allowOwnerGet(req, res, peer)) return
+      try {
+        sendJson(res, 200, await readOpencode())
+      } catch (error) {
+        console.error('[dsh-usage-pill] OpenCode Go state read failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+        sendJson(res, 500, { error: 'opencode-go-unavailable' })
+      }
+    },
+  }), `dsh-usage-pill: GET ${OPENCODE_PATH}`)
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     auth: 'required',
@@ -616,15 +884,7 @@ export function apply(ctx, config) {
      * @param peer - authenticated peer; `principal.kind` must be `owner`.
      */
     handler: async (req, res, peer) => {
-      if (peer?.principal.kind !== 'owner') {
-        sendJson(res, 403, { error: 'forbidden' })
-        return
-      }
-      if (req.method !== 'GET') {
-        res.setHeader('allow', 'GET')
-        sendJson(res, 405, { error: 'method-not-allowed' })
-        return
-      }
+      if (!allowOwnerGet(req, res, peer)) return
       try {
         sendJson(res, 200, await snapshot())
       } catch (error) {

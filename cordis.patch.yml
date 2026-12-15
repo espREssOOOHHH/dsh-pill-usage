@@ -17,3 +17,12 @@
         # windows. Defaults follow the official deepseek-flash list price.
         # prices: { input: 1, output: 4, cacheRead: 0.02, cacheWrite: 1 }
         # peakMultiplier: 2
+        # OpenCode Go tab of the capsule (5-hour rolling, weekly, monthly
+        # meters). The key is resolved through the DSH credential reference
+        # named by apiKeyEnv (default OPENCODE_GO_API_KEY): the stored DSH
+        # credential wins, then the launch environment, the project .env and
+        # $DSH_HOME/.env. For people who run the OpenCode CLI beside DSH,
+        # OPENCODE_AUTH_CONTENT and ~/.local/share/opencode/auth.json are also
+        # tried. Without a key the tab explains how to add one; nothing is
+        # sent upstream until then.
+        # opencodeGo: { apiKeyEnv: OPENCODE_GO_API_KEY }

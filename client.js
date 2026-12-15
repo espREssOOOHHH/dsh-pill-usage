@@ -8,10 +8,13 @@
  * full width while expanded, and the collapsed 56px rail shows a 36px ring
  * instead.
  *
- * Hovering the capsule for 300 ms opens a seven-day usage popover (daily token
- * bars, estimated spend, current balance) with a link to the DeepSeek usage
- * console. Clicking pins it open; a click outside, Escape, or leaving the
- * hover area (after a 180 ms grace period) closes it. The popover portals to
+ * Hovering the capsule for 300 ms opens a usage popover whose header carries a
+ * two-segment switch between DeepSeek (seven-day token bars, estimated spend,
+ * current balance, console link) and OpenCode Go (5-hour rolling meter as the
+ * hero, weekly and monthly meters below it, console link). The selected source
+ * is remembered in local storage and also drives the collapsed capsule. Clicking
+ * pins it open; a click outside, Escape, or leaving the hover area (after a
+ * 180 ms grace period) closes it. The popover portals to
  * `document.body` and is positioned from the capsule rect on a
  * rAF-throttled resize/scroll listener.
  *
@@ -36,6 +39,14 @@ window.__ModuleLoader__.load({
     const NS = 'usage.pill';
     /** Host route that answers the capsule state. */
     const STATE_PATH = '/dsh-usage-pill/state';
+    /** Host route that answers the OpenCode Go usage meters. */
+    const GO_PATH = '/dsh-usage-pill/opencode-go';
+    /** OpenCode Go console, opened from the Go view. */
+    const GO_CONSOLE_URL = 'https://opencode.ai/console/go';
+    /** Local storage key remembering the last selected source. */
+    const SOURCE_KEY = 'dsh-usage-pill.source';
+    /** Go poll interval; the Host caches the upstream read for one minute. */
+    const GO_REFRESH_MS = 60000;
     /** Poll floor and ceiling, mirroring the Host's accepted range. */
     const MIN_REFRESH_MS = 15000;
     const MAX_REFRESH_MS = 600000;
@@ -75,6 +86,30 @@ window.__ModuleLoader__.load({
       'priceHint': '按 输入 {input}/M、输出 {output}/M、缓存读取 {cacheRead}/M 估算；高峰时段 ×{peak}',
       'emptyWeek': '近 7 天暂无用量',
       'close': '关闭',
+      'sourceLabel': '用量来源',
+      'sourceDeepseek': 'DeepSeek',
+      'sourceOpencode': 'OpenCode Go',
+      'goTitle': 'OpenCode Go 用量',
+      'goRolling': '5 小时滚动',
+      'goWeekly': '本周',
+      'goMonthly': '本月',
+      'goResetsIn': '{time}后重置',
+      'goResetAt': '重置',
+      'goResetSoon': '即将重置',
+      'goRemaining': '{hours} 小时 {minutes} 分',
+      'goRemainingMinutes': '{minutes} 分钟',
+      'goOk': '正常',
+      'goLimited': '已达上限',
+      'goUnconfigured': '尚未配置 OpenCode Go 密钥',
+      'goUnconfiguredShort': '未配置',
+      'goUnconfiguredHint': '设置环境变量 OPENCODE_GO_API_KEY（启动环境、项目 .env 或 $DSH_HOME/.env）或在 DSH 凭据库保存 Go 密钥后即可查看',
+      'goInvalid': '密钥无效',
+      'goUnentitled': '此密钥未开通 Go',
+      'goOpenConsole': 'OpenCode 控制台',
+      'goOpenConsoleHint': '在新标签页打开 OpenCode 控制台',
+      'goNote': '数据来自 OpenCode Go 用量接口，每分钟刷新',
+      'goCapsuleLabel': 'Go · 5h',
+      'goSummary': 'OpenCode Go 5 小时窗口已用 {percent}%，{reset}',
     };
 
     const en = {
@@ -106,6 +141,30 @@ window.__ModuleLoader__.load({
       'priceHint': 'Estimated at {input}/M input, {output}/M output, {cacheRead}/M cache read; peak hours ×{peak}',
       'emptyWeek': 'No usage in the last 7 days',
       'close': 'Close',
+      'sourceLabel': 'Usage source',
+      'sourceDeepseek': 'DeepSeek',
+      'sourceOpencode': 'OpenCode Go',
+      'goTitle': 'OpenCode Go usage',
+      'goRolling': '5-hour rolling',
+      'goWeekly': 'This week',
+      'goMonthly': 'This month',
+      'goResetsIn': 'resets in {time}',
+      'goResetAt': 'resets',
+      'goResetSoon': 'resets soon',
+      'goRemaining': '{hours}h {minutes}m',
+      'goRemainingMinutes': '{minutes}m',
+      'goOk': 'OK',
+      'goLimited': 'Limit reached',
+      'goUnconfigured': 'OpenCode Go key not configured',
+      'goUnconfiguredShort': 'Not set up',
+      'goUnconfiguredHint': 'Set OPENCODE_GO_API_KEY (launch environment, project .env, or $DSH_HOME/.env) or save your Go key in DSH credentials to see usage here',
+      'goInvalid': 'Invalid key',
+      'goUnentitled': 'Go is not active for this key',
+      'goOpenConsole': 'OpenCode Console',
+      'goOpenConsoleHint': 'Open the OpenCode Console in a new tab',
+      'goNote': 'Meters come from the OpenCode Go usage API and refresh every minute',
+      'goCapsuleLabel': 'Go · 5h',
+      'goSummary': 'OpenCode Go 5-hour window {percent}% used, {reset}',
     };
 
     /**
@@ -171,6 +230,69 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Clamp a usage percentage to the 0–100 whole numbers the Go API promises.
+     * @param value - raw `percent` field.
+     * @returns an integer between 0 and 100.
+     */
+    function clampPercent(value) {
+      const number = Number(value);
+      return Number.isFinite(number) ? Math.min(100, Math.max(0, Math.round(number))) : 0;
+    }
+
+    /**
+     * Bar colour for one usage ratio: danger from 90%, warn from 70%.
+     * @param ratio - usage ratio between 0 and 1.
+     * @returns the `data-tone` value used by the shared track styles.
+     */
+    function toneOf(ratio) {
+      return ratio >= 0.9 ? 'danger' : ratio >= 0.7 ? 'warn' : 'normal';
+    }
+
+    /**
+     * Human countdown to one ISO reset time, rounded to whole minutes.
+     * @param iso - ISO 8601 timestamp from the Go API.
+     * @param t - localized translator.
+     * @returns countdown text, or an empty string for an unparsable time.
+     */
+    function formatRemaining(iso, t) {
+      const target = new Date(iso).getTime();
+      if (!Number.isFinite(target)) return '';
+      const ms = target - Date.now();
+      if (ms <= 60000) return t('goResetSoon');
+      const minutes = Math.round(ms / 60000);
+      if (minutes < 60) return t('goRemainingMinutes', { minutes: String(minutes) });
+      return t('goRemaining', {
+        hours: String(Math.floor(minutes / 60)),
+        minutes: String(minutes % 60),
+      });
+    }
+
+    /**
+     * Local `M/D HH:mm` label for one ISO reset time, used in row tooltips.
+     * @param iso - ISO 8601 timestamp from the Go API.
+     * @returns local time text, or an empty string for an unparsable time.
+     */
+    function formatResetAt(iso) {
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return '';
+      const pad = (part) => String(part).padStart(2, '0');
+      return `${String(date.getMonth() + 1)}/${String(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    }
+
+    /**
+     * Read the remembered source, defaulting to DeepSeek when storage is
+     * unavailable or holds an unknown value.
+     * @returns `'deepseek'` or `'opencode'`.
+     */
+    function readStoredSource() {
+      try {
+        return window.localStorage.getItem(SOURCE_KEY) === 'opencode' ? 'opencode' : 'deepseek';
+      } catch {
+        return 'deepseek';
+      }
+    }
+
+    /**
      * Sum the wallets the quota budget applies to. Only the configured
      * currency is comparable with `budget`; when the account holds none, the
      * available wallets are shown without a percentage.
@@ -227,6 +349,9 @@ window.__ModuleLoader__.load({
       const openTimer = React.useRef(0);
       const focusOnce = React.useRef(false);
       const loadRef = React.useRef(null);
+      const [source, setSource] = React.useState(readStoredSource);
+      const [go, setGo] = React.useState(null);
+      const [goState, setGoState] = React.useState('loading');
 
       /**
        * Trigger the latest loader published by the polling effect.
@@ -311,6 +436,69 @@ window.__ModuleLoader__.load({
           window.removeEventListener('focus', onVisible);
         };
       }, []);
+
+      /**
+       * Switch the visible source and remember it, so the capsule reopens on
+       * the same tab next time.
+       * @param next - `'deepseek'` or `'opencode'`.
+       * @returns nothing.
+       */
+      const selectSource = React.useCallback((next) => {
+        setSource(next);
+        try {
+          window.localStorage.setItem(SOURCE_KEY, next);
+        } catch {
+          // Storage is unavailable: the choice lasts for this mount only.
+        }
+      }, []);
+
+      /**
+       * Poll the OpenCode Go meters only while the Go tab is selected. The
+       * effect restarts on a source change or when the popover opens, giving an
+       * immediate read for the new tab; the Host serves a one-minute cache.
+       * @returns a cleanup that stops the timer.
+       */
+      React.useEffect(() => {
+        if (source !== 'opencode') return;
+        let disposed = false;
+        let timer = 0;
+        let running = false;
+
+        /**
+         * Fetch one Go snapshot without overlapping requests; a failure keeps
+         * the last good view and flags it stale.
+         * @returns nothing; the request runs in the background.
+         */
+        const load = async () => {
+          if (disposed || running) return;
+          running = true;
+          try {
+            const response = await fetch(new URL(GO_PATH, document.baseURI), {
+              method: 'GET',
+              credentials: 'same-origin',
+              cache: 'no-store',
+              headers: { accept: 'application/json' },
+              ...(typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(30000) } : {}),
+            });
+            if (!response.ok) throw new Error(`OpenCode Go HTTP ${String(response.status)}`);
+            const data = await response.json();
+            if (disposed) return;
+            setGo(data);
+            setGoState('ready');
+          } catch {
+            if (!disposed) setGoState((previous) => (previous === 'ready' ? 'stale' : 'error'));
+          } finally {
+            running = false;
+            if (!disposed) timer = window.setTimeout(load, GO_REFRESH_MS);
+          }
+        };
+
+        void load();
+        return () => {
+          disposed = true;
+          window.clearTimeout(timer);
+        };
+      }, [source, open]);
 
       /**
        * Cancel a pending hover-close timer, if one is armed.
@@ -580,6 +768,52 @@ window.__ModuleLoader__.load({
         quota: quotaText,
       }) + (pending ? `\n${t('refreshing')}` : '') + (state === 'stale' ? `\n${t('staleHint')}` : '');
 
+      // The Go tab collapses to the 5-hour rolling meter: the capsule shows its
+      // percentage, a reset countdown, and the same warn/danger bar thresholds.
+      const isGo = source === 'opencode';
+      const rolling = go?.usage?.rolling ?? null;
+      const goReady = go?.status === 'ready' && rolling !== null;
+      const goPercent = goReady ? clampPercent(rolling.percent) : 0;
+      const goLimited = rolling?.status === 'rate-limited';
+      const goReset = goReady && rolling.resetsAt ? formatRemaining(rolling.resetsAt, t) : '';
+      const goValueText = go === null
+        ? (goState === 'error' ? '—' : '…')
+        : goReady
+          ? `${String(goPercent)}%`
+          : '—';
+      const goRightText = go === null
+        ? t('loading')
+        : go.status === 'unconfigured'
+          ? t('goUnconfiguredShort')
+          : go.status === 'invalid'
+            ? t('goInvalid')
+            : go.status === 'unentitled'
+              ? (go.message || t('goUnentitled'))
+              : go.status === 'unavailable' || !goReady
+                ? t('unavailable')
+                : goLimited
+                  ? t('goLimited')
+                  : goReset !== ''
+                    ? t('goResetsIn', { time: goReset })
+                    : '';
+      const activeRatio = isGo ? goPercent / 100 : ratio;
+      const activeTone = isGo ? toneOf(activeRatio) : tone;
+      const activeHasTrack = isGo ? goReady : hasQuota;
+      const activePercent = isGo ? goPercent : percent;
+      const goSummary = goReady
+        ? t('goSummary', {
+          percent: String(goPercent),
+          reset: goLimited ? t('goLimited') : goReset !== '' ? t('goResetsIn', { time: goReset }) : '',
+        })
+        : `${t('goTitle')} · ${goRightText}`;
+      const activeTooltip = isGo
+        ? `${t('goTitle')} · ${t('goRolling')} ${goValueText}${goRightText !== '' ? ` · ${goRightText}` : ''}`
+          + (goState === 'stale' ? `\n${t('staleHint')}` : '')
+        : tooltip;
+      const activeSummary = isGo ? goSummary : summary;
+      const activeState = isGo ? goState : state;
+      const activePending = isGo ? goState === 'loading' : pending;
+
       const capsule = wide
         ? h('div', {
           ref: anchorRef,
@@ -593,37 +827,41 @@ window.__ModuleLoader__.load({
             ref: buttonRef,
             type: 'button',
             className: 'dsh-usage-pill',
-            'data-status': state,
-            'data-pending': pending,
-            'aria-busy': pending,
+            'data-status': activeState,
+            'data-pending': activePending,
+            'aria-busy': activePending,
             'aria-haspopup': 'dialog',
             'aria-expanded': open,
             'aria-controls': 'dsh-usage-pill-popover',
-            title: open ? undefined : tooltip,
-            'aria-label': summary,
+            title: open ? undefined : activeTooltip,
+            'aria-label': activeSummary,
             onClick: toggle,
           },
             h('span', { className: 'dsh-usage-pill-line' },
-              h('span', { className: 'dsh-usage-pill-label' }, t('today')),
-              h('span', { className: 'dsh-usage-pill-tokens' }, tokensText),
-              h('span', { className: 'dsh-usage-pill-separator', 'aria-hidden': 'true' }, '·'),
-              h('span', { className: 'dsh-usage-pill-balance' }, balanceText)
+              h('span', { className: 'dsh-usage-pill-label' }, isGo ? t('goCapsuleLabel') : t('today')),
+              h('span', { className: 'dsh-usage-pill-tokens' }, isGo ? goValueText : tokensText),
+              isGo
+                ? null
+                : h('span', { className: 'dsh-usage-pill-separator', 'aria-hidden': 'true' }, '·'),
+              h('span', { className: 'dsh-usage-pill-balance' }, isGo ? goRightText : balanceText)
             ),
-            hasQuota
+            activeHasTrack
               ? h('span', { className: 'dsh-usage-pill-track', 'aria-hidden': 'true' },
                 h('span', {
                   className: 'dsh-usage-pill-fill',
-                  'data-tone': tone,
-                  style: { width: `${String(percent)}%` },
+                  'data-tone': activeTone,
+                  style: { width: `${String(activePercent)}%` },
                 })
               )
               : null,
-            hasQuota
-              ? h('span', { className: 'dsh-usage-pill-meta' },
-                h('span', null, t('used', { percent })),
-                h('span', { className: 'dsh-usage-pill-budget' }, `${t('budget')} ${budgetText}`)
-              )
-              : null
+            isGo
+              ? null
+              : hasQuota
+                ? h('span', { className: 'dsh-usage-pill-meta' },
+                  h('span', null, t('used', { percent })),
+                  h('span', { className: 'dsh-usage-pill-budget' }, `${t('budget')} ${budgetText}`)
+                )
+                : null
           )
         )
         : h('div', {
@@ -638,11 +876,12 @@ window.__ModuleLoader__.load({
             ref: buttonRef,
             type: 'button',
             className: 'dsh-usage-pill-rail',
-            style: { '--dsh-usage-ratio': String(ratio) },
-            title: open ? undefined : tooltip,
-            'aria-label': summary,
+            'data-tone': activeTone,
+            style: { '--dsh-usage-ratio': String(activeRatio) },
+            title: open ? undefined : activeTooltip,
+            'aria-label': activeSummary,
             'aria-busy': pending,
-            'data-status': state,
+            'data-status': activeState,
             'aria-haspopup': 'dialog',
             'aria-expanded': open,
             'aria-controls': 'dsh-usage-pill-popover',
@@ -656,13 +895,15 @@ window.__ModuleLoader__.load({
         className: 'dsh-usage-pop',
         role: 'dialog',
         tabIndex: -1,
-        'aria-labelledby': 'dsh-usage-pill-popover-title',
+        ...(source === 'opencode'
+          ? { 'aria-label': t('goTitle') }
+          : { 'aria-labelledby': 'dsh-usage-pill-popover-title' }),
         style: { width: position?.width, left: position?.left, bottom: position?.bottom },
         onMouseEnter: clearClose,
         onMouseLeave: scheduleClose,
-      }, renderPopoverBody(t, view, state, () => {
-        closePopover(true);
-      }));
+      }, source === 'opencode'
+        ? renderGoBody(t, go, goState, source, selectSource, () => closePopover(true))
+        : renderPopoverBody(t, view, state, source, selectSource, () => closePopover(true)));
       const popover = open && position !== null
         ? (ReactDOM !== null && ReactDOM !== undefined && typeof ReactDOM.createPortal === 'function'
           ? ReactDOM.createPortal(popoverNode, document.body)
@@ -673,15 +914,182 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Build the popover body: week totals, one bar row per day, balance, and
-     * the console link, degrading to loading/empty/error states.
+     * Render the popover header: the two-segment source switch on the left and
+     * the close button on the right. The switch is a radio group so arrow keys
+     * move between the two sources and screen readers announce the selection.
      * @param t - localized translator.
-     * @param view - Host state, or null while loading.
-     * @param state - fetch state (`loading`, `ready`, `stale`, `error`).
+     * @param source - currently selected source.
+     * @param setSource - source setter owned by the capsule.
+     * @param onClose - close handler owned by the capsule.
+     * @returns the header element.
+     */
+    function renderSourceSwitch(t, source, setSource, onClose) {
+      /**
+       * Build one segment button.
+       * @param value - source value the segment selects.
+       * @param label - localized segment label.
+       * @returns the radio-styled button element.
+       */
+      const segment = (value, label) => h('button', {
+        key: value,
+        type: 'button',
+        role: 'radio',
+        className: 'dsh-usage-seg-btn',
+        'aria-checked': source === value ? 'true' : 'false',
+        tabIndex: source === value ? 0 : -1,
+        onClick: () => setSource(value),
+        onKeyDown: (event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          const group = event.currentTarget.parentElement;
+          setSource(value === 'opencode' ? 'deepseek' : 'opencode');
+          window.requestAnimationFrame(() => {
+            group?.querySelector('[role="radio"][aria-checked="true"]')?.focus();
+          });
+        },
+      }, label);
+      return h('div', { key: 'head', className: 'dsh-usage-pop-head' },
+        h('div', { className: 'dsh-usage-seg', role: 'radiogroup', 'aria-label': t('sourceLabel') },
+          segment('deepseek', t('sourceDeepseek')),
+          segment('opencode', t('sourceOpencode'))),
+        h('button', {
+          type: 'button',
+          className: 'dsh-usage-pop-close',
+          'aria-label': t('close'),
+          onClick: onClose,
+        }, '×'));
+    }
+
+    /**
+     * Build the OpenCode Go body: the 5-hour rolling meter as a hero (value,
+     * bar, reset countdown), weekly and monthly rows, status, and the console
+     * link; unconfigured, invalid, and unentitled keys get an explanatory hint.
+     * @param t - localized translator.
+     * @param go - Host Go snapshot, or null while loading.
+     * @param goState - fetch state (`loading`, `ready`, `stale`, `error`).
+     * @param source - currently selected source.
+     * @param setSource - source setter owned by the capsule.
      * @param onClose - close handler owned by the capsule.
      * @returns an array of popover child elements; no DOM is created directly.
      */
-    function renderPopoverBody(t, view, state, onClose) {
+    function renderGoBody(t, go, goState, source, setSource, onClose) {
+      const usage = go?.usage ?? {};
+      const rolling = usage.rolling ?? null;
+      const ready = go?.status === 'ready' && rolling !== null;
+      const loading = go === null && goState !== 'error';
+      const failed = go === null && goState === 'error';
+      const percent = ready ? clampPercent(rolling.percent) : 0;
+      const limited = rolling?.status === 'rate-limited';
+      const resetText = ready && rolling.resetsAt ? formatRemaining(rolling.resetsAt, t) : '';
+      const resetsIn = resetText !== '' ? t('goResetsIn', { time: resetText }) : '';
+      const hint = loading
+        ? t('loading')
+        : failed
+          ? t('unavailable')
+          : go?.status === 'unconfigured'
+            ? t('goUnconfigured')
+            : go?.status === 'invalid'
+              ? t('goInvalid')
+              : go?.status === 'unentitled'
+                ? (go.message || t('goUnentitled'))
+                : go?.status === 'unavailable'
+                  ? t('unavailable')
+                  : limited
+                    ? `${t('goLimited')}${resetsIn !== '' ? ` · ${resetsIn}` : ''}`
+                    : resetsIn;
+      const statusTone = failed || go?.status === 'invalid' || go?.status === 'unentitled' || go?.status === 'unavailable'
+        ? 'danger'
+        : limited || go?.status === 'unconfigured'
+          ? 'warn'
+          : 'ok';
+      const statusLabel = loading
+        ? t('loading')
+        : failed
+          ? t('unavailable')
+          : go?.status === 'unconfigured'
+            ? t('goUnconfiguredShort')
+            : go?.status === 'invalid'
+              ? t('goInvalid')
+              : go?.status === 'unentitled'
+                ? t('goUnentitled')
+                : go?.status === 'unavailable'
+                  ? t('unavailable')
+                  : ready
+                    ? (limited ? t('goLimited') : t('goOk'))
+                    : hint;
+
+      /**
+       * Build one secondary meter row (label, bar, percentage).
+       * @param meter - normalized meter, or null when absent.
+       * @param label - localized meter label.
+       * @returns the row element.
+       */
+      const meterRow = (meter, label) => {
+        const value = meter === null ? 0 : clampPercent(meter.percent);
+        return h('div', {
+          className: 'dsh-usage-go-row',
+          title: meter !== null && meter.resetsAt
+            ? `${label} · ${formatResetAt(meter.resetsAt)} ${t('goResetAt')}`
+            : label,
+        },
+          h('span', { className: 'dsh-usage-go-label' }, label),
+          h('span', { className: 'dsh-usage-pop-track', 'aria-hidden': 'true' },
+            h('span', {
+              className: 'dsh-usage-pop-fill',
+              'data-tone': meter !== null && meter.status === 'rate-limited' ? 'danger' : toneOf(value / 100),
+              style: { width: `${String(value)}%` },
+            })),
+          h('span', { className: 'dsh-usage-go-value' }, meter === null ? '—' : `${String(value)}%`));
+      };
+
+      return [
+        renderSourceSwitch(t, source, setSource, onClose),
+        h('div', { key: 'hero', className: 'dsh-usage-go-hero' },
+          h('div', { className: 'dsh-usage-go-hero-head' },
+            h('span', { className: 'dsh-usage-go-hero-label' }, t('goRolling')),
+            h('span', { className: 'dsh-usage-pop-value' }, loading ? '…' : ready ? `${String(percent)}%` : '—')),
+          h('span', { className: 'dsh-usage-pop-track dsh-usage-go-hero-track', 'aria-hidden': 'true' },
+            h('span', {
+              className: 'dsh-usage-pop-fill dsh-usage-go-hero-fill',
+              'data-tone': toneOf(percent / 100),
+              style: { width: `${String(percent)}%` },
+            })),
+          h('div', { className: 'dsh-usage-go-hero-hint' }, hint)),
+        ready
+          ? h('div', { key: 'meters', className: 'dsh-usage-go-rows' },
+              meterRow(usage.weekly ?? null, t('goWeekly')),
+              meterRow(usage.monthly ?? null, t('goMonthly')))
+          : go?.status === 'unconfigured'
+            ? h('div', { key: 'hint', className: 'dsh-usage-pop-empty' }, t('goUnconfiguredHint'))
+            : null,
+        h('div', { key: 'foot', className: 'dsh-usage-pop-foot' },
+          h('span', { className: 'dsh-usage-go-status', 'data-tone': statusTone },
+            h('span', { className: 'dsh-usage-go-dot', 'aria-hidden': 'true' }),
+            statusLabel),
+          h('a', {
+            className: 'dsh-usage-pop-link',
+            href: GO_CONSOLE_URL,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            'aria-label': t('goOpenConsoleHint'),
+          }, t('goOpenConsole'), h('span', { 'aria-hidden': 'true', className: 'dsh-usage-pop-arrow' }, '↗'))),
+        h('div', { key: 'note', className: 'dsh-usage-pop-note' },
+          goState === 'stale' ? `${t('goNote')} · ${t('staleShort')}` : t('goNote')),
+      ];
+    }
+
+    /**
+     * Build the DeepSeek popover body: week totals, one bar row per day,
+     * balance, and the console link, degrading to loading/empty/error states.
+     * @param t - localized translator.
+     * @param view - Host state, or null while loading.
+     * @param state - fetch state (`loading`, `ready`, `stale`, `error`).
+     * @param source - currently selected source.
+     * @param setSource - source setter owned by the capsule.
+     * @param onClose - close handler owned by the capsule.
+     * @returns an array of popover child elements; no DOM is created directly.
+     */
+    function renderPopoverBody(t, view, state, source, setSource, onClose) {
       const currency = view?.quota?.currency ?? 'CNY';
       const prices = view?.quota?.prices ?? {};
       const days = Array.isArray(view?.days) ? view.days : [];
@@ -735,19 +1143,12 @@ window.__ModuleLoader__.load({
       });
 
       return [
-        h('div', { className: 'dsh-usage-pop-head' },
-          h('div', { className: 'dsh-usage-pop-heading' },
-            h('div', { className: 'dsh-usage-pop-title', id: 'dsh-usage-pill-popover-title' }, t('weekTitle')),
-            h('div', { className: 'dsh-usage-pop-range' }, rangeText)
-          ),
-          h('button', {
-            type: 'button',
-            className: 'dsh-usage-pop-close',
-            'aria-label': t('close'),
-            onClick: onClose,
-          }, '×')
+        renderSourceSwitch(t, source, setSource, onClose),
+        h('div', { key: 'heading', className: 'dsh-usage-pop-heading-block' },
+          h('div', { className: 'dsh-usage-pop-title', id: 'dsh-usage-pill-popover-title' }, t('weekTitle')),
+          h('div', { className: 'dsh-usage-pop-range' }, rangeText)
         ),
-        h('div', { className: 'dsh-usage-pop-summary' },
+        h('div', { key: 'summary', className: 'dsh-usage-pop-summary' },
           h('div', { className: 'dsh-usage-pop-metric' },
             h('span', { className: 'dsh-usage-pop-value' }, summaryTokens),
             h('span', { className: 'dsh-usage-pop-label' }, t('weekTokens'))
@@ -758,13 +1159,13 @@ window.__ModuleLoader__.load({
           )
         ),
         loading
-          ? h('div', { className: 'dsh-usage-pop-empty' }, t('loading'))
+          ? h('div', { key: 'body', className: 'dsh-usage-pop-empty' }, t('loading'))
           : failed
-            ? h('div', { className: 'dsh-usage-pop-empty' }, t('unavailable'))
+            ? h('div', { key: 'body', className: 'dsh-usage-pop-empty' }, t('unavailable'))
             : hasAny
-              ? h('div', { className: 'dsh-usage-pop-rows' }, rows)
-              : h('div', { className: 'dsh-usage-pop-empty' }, t('emptyWeek')),
-        h('div', { className: 'dsh-usage-pop-foot' },
+              ? h('div', { key: 'body', className: 'dsh-usage-pop-rows' }, rows)
+              : h('div', { key: 'body', className: 'dsh-usage-pop-empty' }, t('emptyWeek')),
+        h('div', { key: 'foot', className: 'dsh-usage-pop-foot' },
           h('span', { className: 'dsh-usage-pop-balance' },
             wallet !== null
               ? `${t('balanceLabel')} ${formatMoney(wallet.amount, wallet.currency)}`
@@ -782,7 +1183,7 @@ window.__ModuleLoader__.load({
             }, t('openConsole'), h('span', { 'aria-hidden': 'true', className: 'dsh-usage-pop-arrow' }, '↗'))
             : null
         ),
-        h('div', { className: 'dsh-usage-pop-note' }, t('estimateNote'))
+        h('div', { key: 'note', className: 'dsh-usage-pop-note' }, t('estimateNote'))
       ];
     }
 
@@ -935,10 +1336,16 @@ window.__ModuleLoader__.load({
         border-radius: 50%;
         cursor: pointer;
         background: conic-gradient(
-          var(--dsw-alias-brand-primary) calc(var(--dsh-usage-ratio, 0) * 1turn),
+          var(--dsh-usage-rail-tone, var(--dsw-alias-brand-primary)) calc(var(--dsh-usage-ratio, 0) * 1turn),
           var(--dsw-alias-bg-skeleton) 0
         );
         position: relative;
+      }
+      .dsh-usage-pill-rail[data-tone='warn'] {
+        --dsh-usage-rail-tone: var(--dsw-alias-state-warn-primary);
+      }
+      .dsh-usage-pill-rail[data-tone='danger'] {
+        --dsh-usage-rail-tone: var(--dsw-alias-state-error-primary);
       }
       .dsh-usage-pill-rail::after {
         content: '';
@@ -979,6 +1386,126 @@ window.__ModuleLoader__.load({
       }
       .dsh-usage-pop-heading {
         min-width: 0;
+      }
+      .dsh-usage-pop-heading-block {
+        margin-top: 10px;
+      }
+      .dsh-usage-seg {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 8px;
+        background: var(--dsw-alias-bg-skeleton);
+      }
+      .dsh-usage-seg-btn {
+        -webkit-appearance: none;
+        appearance: none;
+        padding: 3px 9px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dsw-alias-label-secondary);
+        font: inherit;
+        font-size: 11px;
+        line-height: 16px;
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 120ms ease, color 120ms ease;
+      }
+      .dsh-usage-seg-btn[aria-checked='true'] {
+        background: var(--dsw-alias-bg-layer-1);
+        color: var(--dsw-alias-label-primary);
+      }
+      .dsh-usage-seg-btn:focus-visible {
+        outline: 2px solid var(--dsw-alias-brand-primary);
+        outline-offset: -2px;
+      }
+      .dsh-usage-go-hero {
+        margin-top: 12px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid var(--dsw-alias-border-l1);
+      }
+      .dsh-usage-go-hero-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .dsh-usage-go-hero-label {
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--dsw-alias-label-secondary);
+      }
+      .dsh-usage-go-hero-track {
+        margin-top: 6px;
+        height: 8px;
+      }
+      .dsh-usage-go-hero-fill,
+      .dsh-usage-go-row .dsh-usage-pop-fill {
+        opacity: 1;
+      }
+      .dsh-usage-pop-fill[data-tone='warn'] {
+        background: var(--dsw-alias-state-warn-primary);
+      }
+      .dsh-usage-pop-fill[data-tone='danger'] {
+        background: var(--dsw-alias-state-error-primary);
+      }
+      .dsh-usage-go-hero-hint {
+        margin-top: 6px;
+        font-size: 11px;
+        line-height: 15px;
+        color: var(--dsw-alias-label-secondary);
+      }
+      .dsh-usage-go-rows {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px 0 6px;
+      }
+      .dsh-usage-go-row {
+        display: grid;
+        grid-template-columns: minmax(40px, auto) minmax(0, 1fr) minmax(36px, auto);
+        align-items: center;
+        gap: 8px;
+      }
+      .dsh-usage-go-label {
+        font-size: 11px;
+        line-height: 14px;
+        color: var(--dsw-alias-label-secondary);
+      }
+      .dsh-usage-go-value {
+        font-size: 11px;
+        line-height: 14px;
+        text-align: right;
+        white-space: nowrap;
+        color: var(--dsw-alias-label-primary);
+        font-variant-numeric: tabular-nums;
+      }
+      .dsh-usage-go-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        overflow: hidden;
+        font-size: 11px;
+        line-height: 14px;
+        color: var(--dsw-alias-label-secondary);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .dsh-usage-go-dot {
+        flex: none;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--dsw-alias-brand-primary);
+      }
+      .dsh-usage-go-status[data-tone='warn'] .dsh-usage-go-dot {
+        background: var(--dsw-alias-state-warn-primary);
+      }
+      .dsh-usage-go-status[data-tone='danger'] .dsh-usage-go-dot {
+        background: var(--dsw-alias-state-error-primary);
       }
       .dsh-usage-pop-title {
         font-size: 13px;
