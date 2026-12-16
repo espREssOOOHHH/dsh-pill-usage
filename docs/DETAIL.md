@@ -6,7 +6,7 @@ A capsule at the sidebar foot, directly above the account row. It shows today’
 
 ## At a glance
 
-- **DeepSeek** — today’s tokens and wallet balance; the popover has seven daily rows with tokens and estimated spend, plus the DeepSeek usage console link.
+- **DeepSeek** — today’s DeepSeek-provider tokens and wallet balance; the popover has seven daily rows with tokens and estimated spend, plus the DeepSeek usage console link. Only steps served by DSH’s first-party DeepSeek providers (`deepseek-account` and `deepseek-official`) are counted; OpenCode Go or custom-provider usage is excluded.
 - **OpenCode Go** — the 5-hour rolling window is the hero (percentage, bar, reset countdown), with weekly and monthly rows below, and a link to the OpenCode Console.
 - The capsule follows the selected source and remembers the choice. The collapsed sidebar rail shows a 36 px progress ring for the same source.
 - 70% is amber and 90% is red. Each source carries its own meter; the DeepSeek bar is measured against the self-set `budget`, not a platform quota.
@@ -17,7 +17,7 @@ A capsule at the sidebar foot, directly above the account row. It shows today’
 Plugins → Add plugin → https://github.com/espREssOOOHHH/dsh-pill-usage
 ```
 
-Enable **Usage and budget pill**, then reload the page. For a local clone, use **Add plugin → local directory path**, or for a CLI-managed profile add the package and bundle row as shown in the README. DSH `^0.2.3-alpha.2 || ^0.3.0-rc.1` is required. A signed-in DeepSeek account is needed for the wallet balance and console link; local token usage still appears when signed out.
+Enable **Usage and budget pill**, then reload the page. For a local clone, use **Add plugin → local directory path**, or for a CLI-managed profile add the package and bundle row as shown in the README. DSH `^0.2.3-alpha.2 || ^0.3.0-rc.1` is required. A signed-in DeepSeek account is needed for the wallet balance and console link; local first-party DeepSeek token usage still appears when signed out.
 
 ## OpenCode Go key
 
@@ -54,7 +54,7 @@ All fields are optional. Put this under the bundle row in the profile patch (the
 
 ## How the data is read
 
-- **DeepSeek ledger** — folded from local Session logs and live `session/event` updates for the last seven days. The balance and console URL come from `deepseekAccount`.
+- **DeepSeek ledger** — folded from local Session logs and live `session/event` updates for the last seven days. Only events served by the first-party DeepSeek providers `deepseek-account` and `deepseek-official` count; provider-bearing events (`request/header`, `request/context`, `assistant/message`) name the route and streamed attempts inherit that Session’s latest route. Other providers, including OpenCode Go, are excluded even when the model id contains `deepseek`. The balance and console URL come from `deepseekAccount`.
 - **OpenCode Go** — `GET https://opencode.ai/inference/go/v1/usage` with the resolved key returns `rolling` (5 hours), `weekly`, and `monthly` meters, each carrying `status`, `percent`, and `resetsAt`. Successful reads are cached for 60 seconds; failures for 15 seconds.
 - The browser calls two same-origin, owner-only Host routes: `GET /dsh-usage-pill/state` and `GET /dsh-usage-pill/opencode-go`. Non-owner requests get `403`; non-GET requests get `405`. No Session content is uploaded.
 
@@ -66,7 +66,7 @@ All fields are optional. Put this under the bundle row in the profile patch (the
 | 401 from OpenCode | 密钥无效 / Invalid key |
 | 403 from OpenCode | 此密钥未开通 Go / Go is not active for this key, plus the server’s explanation |
 | Refresh failed after a good read | the last values stay in place and the view is marked stale |
-| DeepSeek signed out or offline | account parts show signed out/unavailable; local tokens still appear |
+| DeepSeek signed out or offline | account parts show signed out/unavailable; local first-party DeepSeek tokens still appear |
 
 The Go limits are maintained by OpenCode, not DSH; a meter may trail an in-flight request. The `budget` percentage is a DSH display choice and never changes the provider’s limits.
 

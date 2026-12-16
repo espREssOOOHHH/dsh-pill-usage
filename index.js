@@ -10,7 +10,10 @@ import path from 'node:path'
  * the in-memory store, cold Sessions are read through the session query service,
  * and events committed while the plugin runs fold as they arrive. A per-step
  * provider sample replaces its previous sample while a retry adds a separate
- * request, mirroring the host tokenUsage projection. Spend is estimated from
+ * request, mirroring the host tokenUsage projection. Only the two first-party
+ * DeepSeek providers (`deepseek-account` and `deepseek-official`) feed this
+ * ledger; usage from other providers, such as OpenCode Go or a custom gateway,
+ * is excluded even when its model name ends in `deepseek`. Spend is estimated from
  * configurable per-million-token prices because the platform exposes only
  * wallet balances, not a billing breakdown.
  *
@@ -28,6 +31,12 @@ import path from 'node:path'
 const STATE_PATH = '/dsh-usage-pill/state'
 /** Days shown by the capsule popover, including today. */
 const WINDOW_DAYS = 7
+/**
+ * First-party DeepSeek LLM provider IDs counted by the DeepSeek ledger.
+ * `deepseek-account` is the signed-in account route and `deepseek-official`
+ * is the API-key route; other providers are excluded by the provider filter.
+ */
+const DEEPSEEK_PROVIDERS = new Set(['deepseek-account', 'deepseek-official'])
 /** One local calendar day in milliseconds; calendar arithmetic uses Date, not this. */
 const DAY_MS = 86_400_000
 /** Same-origin route serving the OpenCode Go usage meters. */
@@ -43,10 +52,15 @@ const OPENCODE_ERROR_TTL_MS = 15_000
 
 /**
  * Create the fold state of one Session.
- * @returns a fresh fold with no last sample and an empty counted map.
+ * @returns a fresh fold with no provider, no last sample and an empty counted map.
  */
 function createFold() {
   return {
+    /**
+     * Latest provider named by a request header, request context or settled
+     * message in this Session's own events; undefined until one names it.
+     */
+    provider: undefined,
     /** Last provider sample `{ key, buckets }` for the session, or null. */
     last: null,
     /** Buckets currently counted in the window, keyed by `turn:step`. */
@@ -145,6 +159,30 @@ function usageOf(event) {
 }
 
 /**
+ * Read the model provider one Session event names, if any. A request header or
+ * request context states the route of an outgoing call and a settled assistant
+ * message carries its source; a streamed `assistant/attempt` has no provider of
+ * its own and therefore uses the latest provider stored in the fold.
+ * @param event - committed Session event.
+ * @returns the provider id, or undefined when this event names none.
+ */
+function providerOf(event) {
+  if (event.type === 'request/header') {
+    const provider = event.data?.header?.config?.provider
+    if (typeof provider === 'string' && provider !== '') return provider
+  }
+  if (event.type === 'request/context') {
+    const provider = event.data?.provider
+    if (typeof provider === 'string' && provider !== '') return provider
+  }
+  if (event.type === 'assistant/message') {
+    const provider = event.data?.message?.source?.provider
+    if (typeof provider === 'string' && provider !== '') return provider
+  }
+  return undefined
+}
+
+/**
  * Build the `turn:step` key that identifies one billable step of a session.
  * @param event - Session event carrying `turn` and `step` fields.
  * @returns the `turn:step` key, with missing fields stringified as `undefined`.
@@ -195,7 +233,10 @@ function windowDays(todayStart) {
  * current window. Mirrors the host tokenUsage projection: one sample per step
  * replaces its previous sample, while a retry freezes the previous sample and
  * adds the replacement. A replacement is moved to the day of the new sample.
- * Mutates `fold` in place and, for in-window samples, `days` in place.
+ * Provider-bearing events update `fold.provider`; usage is counted only when
+ * the sample's provider is in `DEEPSEEK_PROVIDERS`, so other providers' samples
+ * never reach `days` or `fold.counted`. Mutates `fold` in place and, for
+ * in-window samples, `days` in place.
  * @param fold - the session fold state.
  * @param event - committed Session event.
  * @param days - mutable `Map<dayKey, buckets>` for the window.
@@ -204,6 +245,8 @@ function windowDays(todayStart) {
  * @param costAt - `(buckets, timestamp) => number` price estimator for a sample.
  */
 function foldEvent(fold, event, days, windowStart, windowEnd, costAt) {
+  const namedProvider = providerOf(event)
+  if (namedProvider !== undefined) fold.provider = namedProvider
   if (event.type === 'llm/retry-started') {
     const key = stepKey(event)
     if (fold.last !== null && fold.last.key === key) fold.last = null
@@ -213,6 +256,8 @@ function foldEvent(fold, event, days, windowStart, windowEnd, costAt) {
   }
   const usage = usageOf(event)
   if (usage === undefined) return
+  // Only DeepSeek's first-party providers belong in this DeepSeek ledger.
+  if (!DEEPSEEK_PROVIDERS.has(namedProvider ?? fold.provider)) return
   const key = stepKey(event)
   const buckets = bucketsOf(usage)
   if (fold.last !== null && fold.last.key === key && sameBuckets(fold.last.buckets, buckets)) return

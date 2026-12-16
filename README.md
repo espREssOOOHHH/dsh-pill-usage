@@ -5,10 +5,11 @@
 
 [English](#english) · [简体中文](#中文)
 
-A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) bundle that puts today's token
-usage, the DeepSeek wallet balance, and a budget bar into a capsule at the **sidebar foot, directly
-above the signed-in account row**. Hover or click the capsule for a **seven-day panel** with per-day
-tokens, estimated spend, and a direct link to the DeepSeek usage console.
+A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) bundle that puts today's
+DeepSeek-provider token usage, the DeepSeek wallet balance, and a budget bar into a capsule at the
+**sidebar foot, directly above the signed-in account row**. Hover or click the capsule for a
+**seven-day panel** with per-day tokens, estimated spend, and a direct link to the DeepSeek usage
+console.
 
 <img src="docs/images/panel-light-zh.png" alt="Usage capsule above the account row with its seven-day popover open, light theme" width="760">
 
@@ -19,14 +20,15 @@ tokens, estimated spend, and a direct link to the DeepSeek usage console.
 ### Why
 
 DeepSeek Harness already records provider-reported token usage per Session, and the account service
-exposes the prepaid wallet balance. Neither is visible while you work. This bundle puts both one
-glance away and turns the local Session logs into a seven-day spending view — without uploading
-Session content or changing any Session.
+exposes the prepaid wallet balance. Neither is visible while you work. This bundle turns the local
+Session logs of DSH's first-party DeepSeek providers (`deepseek-account` and `deepseek-official`)
+into a seven-day DeepSeek usage and spending view — excluding OpenCode Go and any other provider —
+without uploading Session content or changing any Session.
 
 ### Features
 
-- **At-a-glance capsule** — today's token total, wallet balance, a thin budget bar, and the used
-  percentage. The bar turns amber at 70% and red at 90%.
+- **At-a-glance capsule** — today's DeepSeek token total (first-party providers only), wallet balance,
+  a thin budget bar, and the used percentage. The bar turns amber at 70% and red at 90%.
 - **Seven-day popover** — a per-day token bar chart, per-day estimated spend, and the week's totals.
   Today is highlighted; yesterday and the current range are labeled.
 - **OpenCode Go tab** — a two-segment switch at the top of the popover flips to OpenCode Go: the 5-hour
@@ -38,10 +40,11 @@ Session content or changing any Session.
 - **Native to the UI** — every color, border, and shadow is a host `--dsw-*` theme token, so light,
   dark, and future themes work without extra CSS. The collapsed rail shows a 36 px progress ring.
 - **Bilingual** — Chinese and English strings follow the host locale.
-- **Local-first** — usage is folded from local Session logs plus live `session/event` updates. Only the
-  wallet balance and the console URL are read from the account service. The Go tab requests the
-  OpenCode usage endpoint with the key from an environment-shaped DSH credential reference; Session
-  content is never uploaded.
+- **Local-first** — DeepSeek usage is folded from local Session logs plus live `session/event`
+  updates and is restricted to the first-party DeepSeek providers; usage from OpenCode Go and other
+  providers is ignored. Only the wallet balance and the console URL are read from the account
+  service. The Go tab requests the OpenCode usage endpoint with the key from an environment-shaped
+  DSH credential reference; Session content is never uploaded.
 
 ### Screenshots
 
@@ -53,7 +56,7 @@ Session content or changing any Session.
 
 Requires DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1` (tested on 0.3.0-rc.3; Desktop or any Web
 profile with the account service), and a signed-in DeepSeek account for the balance and console link.
-Token usage still appears when signed out. The OpenCode Go tab is optional and needs an
+First-party DeepSeek token usage still appears when signed out. The OpenCode Go tab is optional and needs an
 `OPENCODE_GO_API_KEY` credential reference (see [Configuration](#configuration)).
 
 **From GitHub — Desktop**
@@ -98,8 +101,9 @@ The capsule sits between the **Plugins** row and the account row:
 已用 55%        预算 ¥100.00
 ```
 
-- **今日 / Today** — tokens used since local midnight: input + output + cache reads + cache writes.
-  Hover the capsule for the exact split.
+- **今日 / Today** — DeepSeek tokens used since local midnight by the first-party providers
+  (`deepseek-account` or `deepseek-official`): input + output + cache reads + cache writes. Hover the
+  capsule for the exact split. Sessions routed to OpenCode Go or another provider do not contribute.
 - **Balance** — the prepaid DeepSeek wallet in the configured currency.
 - **Progress bar** — compares the balance with your self-set `budget`; it is **not** a platform token
   quota. The caption reads 预算 / Budget for that reason.
@@ -165,7 +169,7 @@ match `currency`, or no wallet is available.
 
 | Value | Source |
 |---|---|
-| Today and per-day tokens | Every Session active in the window: `sessionController.list()`, the live Session store or `sessionQuery.readSession()`, then live `session/event` updates. Provider-reported `usage` is folded like the host `tokenUsage` projection: a newer sample for a step replaces the older one, and a retry keeps the previous attempt and adds the replacement. |
+| Today and per-day tokens | Only steps served by DSH's first-party DeepSeek providers — `deepseek-account` (signed-in account) or `deepseek-official` (API key) — are counted. Sessions are discovered through `sessionController.list()`, read from the live Session store or `sessionQuery.readSession()`, and then kept current by live `session/event` updates. The provider comes from `request/header`, `request/context`, or an assistant message's `source.provider`; streamed `assistant/attempt` samples use the latest route in that Session. Provider-reported `usage` is folded like the host `tokenUsage` projection: a newer sample for a step replaces the older one, and a retry keeps the previous attempt and adds the replacement. |
 | Wallet balance | `deepseekAccount.getBalance()` — the same prepaid wallet the Account settings page reads. |
 | Console link | `deepseekAccount.getState().links.usageUrl`. |
 | Estimated spend | Configured per-million-token prices applied to input, output, cache-read, and cache-write buckets, times `peakMultiplier` during peak hours. This is an estimate, **not** a platform invoice. |
@@ -180,6 +184,11 @@ and no Session is resumed or modified.
 
 - **Local calendar.** Days start at local midnight on the Host machine, so they match the browser's
   calendar on a normal Desktop install.
+- **DeepSeek official providers only.** The DeepSeek tab counts `deepseek-account` and
+  `deepseek-official` sessions; OpenCode Go and custom-provider sessions are excluded even when their
+  model id contains `deepseek`. A Session may switch providers between steps, and each step follows
+  the provider that served it. OpenCode Go usage is shown as its quota meters on the Go tab, not as
+  DeepSeek tokens.
 - **First load.** The initial request rebuilds the seven-day ledger from Session logs once; a very
   large history makes the first popover a little slower. Live events keep it current afterwards.
 - **Not a quota.** The DeepSeek account API exposes wallet balances, not a token quota or invoice
@@ -189,8 +198,8 @@ and no Session is resumed or modified.
   row. That slot shares a nowrap row with the shipped Plugins entry, so the capsule's stylesheet stacks
   the row into a column.
 - **Signed out or offline.** The capsule shows 未登录 / Signed out or 暂不可用 / Unavailable for the
-  account parts and keeps the local token counts. A failed refresh keeps the last result and marks it
-  stale.
+  account parts and keeps the first-party DeepSeek token counts. A failed refresh keeps the last
+  result and marks it stale.
 - **OpenCode Go.** Its limits are maintained by OpenCode, not DSH; the tab shows the meter snapshot from
   the API, which may trail an in-flight request. A missing key shows 未配置 / Not set up, a 401 shows
   密钥无效 / Invalid key, and a 403 shows the server's explanation. The key stays on the Host.
@@ -225,9 +234,9 @@ they are previews, not captures of a running session.
 ## 中文
 
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件：在左侧栏底部、登录账号行
-的正上方加入一个胶囊，显示**今日 token 用量、DeepSeek 钱包余额，以及自设预算的进度条**。
-悬停或点击胶囊会弹出**近 7 天面板**：每天用多少 token、估算消费多少，并附上直接打开 DeepSeek
-用量后台的链接。
+的正上方加入一个胶囊，显示**今日 DeepSeek 官方 provider 的 token 用量、DeepSeek 钱包余额，以及
+自设预算的进度条**。悬停或点击胶囊会弹出**近 7 天面板**：每天用多少 token、估算消费多少，并附上
+直接打开 DeepSeek 用量后台的链接。
 
 <img src="docs/images/panel-light-zh.png" alt="侧栏底部的用量胶囊与近 7 天弹窗（浅色主题）" width="760">
 
@@ -236,12 +245,14 @@ they are previews, not captures of a running session.
 ### 为什么做这个
 
 DeepSeek Harness 已经按会话记录服务商返回的 token 用量，账户服务也提供钱包余额，但工作时都看不到。
-这个插件把两者放到侧栏一瞥可见的位置，并把本机会话日志汇总成近 7 天视图——不上传任何会话内容，
-也不改动任何会话。
+这个插件把两者放到侧栏一瞥可见的位置，并把本机会话日志中 **DeepSeek 第一方 provider**
+（`deepseek-account` 与 `deepseek-official`）的用量汇总成近 7 天视图——OpenCode Go 及其他 provider
+不计入——不上传任何会话内容，也不改动任何会话。
 
 ### 功能
 
-- **一瞥即见** — 今日 token 总量、钱包余额、细进度条和使用百分比；进度条到 70% 变琥珀色、90% 变红。
+- **一瞥即见** — 今日 DeepSeek 官方 provider 的 token 总量、钱包余额、细进度条和使用百分比；
+  进度条到 70% 变琥珀色、90% 变红。
 - **近 7 天弹窗** — 每天一条 token 横向条形图、当天估算消费，以及一周合计。今天高亮，昨天与日期
   区间有明确标注。
 - **OpenCode Go 页签** — 弹窗顶部的 **DeepSeek ｜ OpenCode Go** 开关切换来源：5 小时滚动窗口作为主视觉
@@ -253,13 +264,15 @@ DeepSeek Harness 已经按会话记录服务商返回的 token 用量，账户�
 - **贴合原生界面** — 颜色、边框、阴影全部使用宿主 `--dsw-*` 主题 token，浅色、深色及未来主题无需
   额外 CSS；侧栏收起时显示 36px 的进度环。
 - **中英双语** — 跟随宿主语言。
-- **本地优先** — 用量来自本机会话日志加实时 `session/event` 更新；只向账户服务读取余额和后台链接。
+- **本地优先** — DeepSeek 用量来自本机会话日志加实时 `session/event` 更新，且只统计第一方
+  DeepSeek provider，OpenCode Go 等其他 provider 的用量会被忽略；只向账户服务读取余额和后台链接。
   Go 页签会用环境变量风格的 DSH 凭据引用，向 OpenCode 用量接口请求额度；会话内容不会上传。
 
 ### 安装
 
 需要 DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1`（已在 0.3.0-rc.3 上验证；Desktop 或带账户
-服务的 Web profile），并登录 DeepSeek 账号以显示余额与后台链接；未登录时仍显示本地 token 用量。
+服务的 Web profile），并登录 DeepSeek 账号以显示余额与后台链接；未登录时仍显示 DeepSeek 官方
+provider 的本地 token 用量。
 OpenCode Go 页签为可选项，需要 `OPENCODE_GO_API_KEY` 凭据引用（见[配置](#配置)）。
 
 **从 GitHub 安装（Desktop）**
@@ -298,7 +311,9 @@ git clone https://github.com/espREssOOOHHH/dsh-pill-usage.git
 
 胶囊位于 **Plugins** 行与账号行之间：
 
-- **今日** — 本地零点以来的 token 用量：输入 + 输出 + 缓存读取 + 缓存写入。悬停胶囊可看精确拆分。
+- **今日** — 本地零点以来由 DeepSeek 官方 provider（`deepseek-account` 或 `deepseek-official`）
+  服务的 token 用量：输入 + 输出 + 缓存读取 + 缓存写入。悬停胶囊可看精确拆分。走 OpenCode Go
+  或其他 provider 的会话不计入。
 - **余额** — 配置币种下的 DeepSeek 预付钱包余额。
 - **进度条** — 用余额与你设置的 `budget` 比较，**不是**平台的 token 配额；所以文案写作「预算」。
 - **弹窗** — 悬停 300ms 或点击打开；每行显示日期、相对 token 条形图、精确 token 数与估算消费。
@@ -356,7 +371,7 @@ Go 用量来自 `GET https://opencode.ai/inference/go/v1/usage`（`rolling` 即 
 
 | 数值 | 来源 |
 |---|---|
-| 今日 / 每日 token | 窗口内所有活跃会话：`sessionController.list()`、实时会话存储或 `sessionQuery.readSession()`，以及实时 `session/event` 更新。服务商返回的 `usage` 按宿主 `tokenUsage` 的方式折叠：同一步骤的新样本替换旧样本，重试保留上一次并累加新请求。 |
+| 今日 / 每日 token | 只统计由 DeepSeek 第一方 provider（`deepseek-account` 账号登录或 `deepseek-official` API Key）服务的步骤。会话通过 `sessionController.list()` 发现，从实时会话存储或 `sessionQuery.readSession()` 读取，再由实时 `session/event` 保持更新。provider 取自 `request/header`、`request/context` 或助手消息的 `source.provider`；流式的 `assistant/attempt` 样本沿用该会话最近一次请求的 provider。服务商返回的 `usage` 按宿主 `tokenUsage` 的方式折叠：同一步骤的新样本替换旧样本，重试保留上一次并累加新请求。 |
 | 钱包余额 | `deepseekAccount.getBalance()`，与「设置 → 账户」读取的是同一个预付钱包。 |
 | 后台链接 | `deepseekAccount.getState().links.usageUrl`。 |
 | 估算消费 | 按配置的百万 token 单价乘以输入、输出、缓存读取、缓存写入用量，高峰时段再乘 `peakMultiplier`。这是估算，**不是**平台账单。 |
@@ -369,11 +384,16 @@ Go 用量来自 `GET https://opencode.ai/inference/go/v1/usage`（`rolling` 即 
 ### 限制
 
 - **本地日历** — 以 Host 机器的本地零点划分，正常 Desktop 安装下与浏览器日历一致。
+- **只统计 DeepSeek 官方 provider** — DeepSeek 页签只计入 `deepseek-account` 与 `deepseek-official`；
+  OpenCode Go 或自定义 provider 的会话不计入，即使模型 id 里含有 `deepseek`。同一会话在不同步骤之间
+  切换 provider 时，每个步骤按其实际 provider 归属。OpenCode Go 的用量只在 Go 页签以额度 meter 显示，
+  不会算作 DeepSeek token。
 - **首次加载** — 第一次请求会从会话日志重建近 7 天账本，历史很大时首个弹窗稍慢；之后靠实时事件保持更新。
 - **不是配额** — DeepSeek 账户接口只提供钱包余额，没有 token 配额或账单明细；百分比和消费都由预算与单价推导。
 - **位置** — 官方账号入口是一个整体按钮，无法在内部追加内容，因此使用账号行正上方的
   `sidebar.footer.action` 槽位；该槽位与官方 Plugins 行共享一个不换行的 flex 行，所以插件样式把该行改为纵向排列。
-- **未登录或离线** — 账户相关区域显示「未登录」或「暂不可用」，本地 token 照常显示；刷新失败时保留上次结果并标记为过期。
+- **未登录或离线** — 账户相关区域显示「未登录」或「暂不可用」，DeepSeek 官方 provider 的本地 token
+  照常显示；刷新失败时保留上次结果并标记为过期。
 - **OpenCode Go** — 限额由 OpenCode 维护，不是 DSH；页签显示接口返回的额度快照，可能略滞后于正在进行中的请求。
   缺少密钥显示「未配置」，401 显示「密钥无效」，403 显示服务端给出的原因；密钥始终留在 Host。
 - **分叉会话** — 从父会话继承的事件不会在子会话中重复计数。

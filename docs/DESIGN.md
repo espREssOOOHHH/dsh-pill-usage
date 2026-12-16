@@ -1,11 +1,11 @@
 # 设计调研：侧栏底部「用量与预算」胶囊
 
-本文记录最初在 DSH 0.2.3-alpha.2（Desktop，profile `desktop`）上实现该插件前的调研结论与设计取舍；0.1.1 已适配 DSH 0.3，并验证到 `0.3.0-rc.3`。
+本文记录最初在 DSH 0.2.3-alpha.2（Desktop，profile `desktop`）上实现该插件前的调研结论与设计取舍；0.1.1 已适配 DSH 0.3，并验证到 `0.3.0-rc.3`；0.2.1 修复了 DeepSeek 账本的 provider 归属，详见第 14 节。
 
 ## 1. 结论
 
 - **位置**：注册到 `sidebar.footer.action`（list slot，`order: 10`）。它由 `ui-sidebar` 的 `SidebarRoot` 渲染在 `settingsArea` 正上方；`settingsArea` 内的 `settings.launcher` 正是显示登录名的账号行。因此胶囊会紧贴账号名上方，是「不改动宿主 UI 的前提下最靠近登录名」的位置。
-- **数据**：Host 端把「今日 + 近 7 天 token」「钱包余额」「估算消费」「DeepSeek 后台链接」合成一个只读 JSON，通过同源路由 `GET /dsh-usage-pill/state` 提供给浏览器端。
+- **数据**：Host 端把「今日 + 近 7 天 token」「钱包余额」「估算消费」「DeepSeek 后台链接」合成一个只读 JSON，通过同源路由 `GET /dsh-usage-pill/state` 提供给浏览器端。token 与消费只统计 DSH 第一方 DeepSeek provider（`deepseek-account`、`deepseek-official`）服务的步骤；其他 provider 不计入。
 - **弹窗**：悬停或点击胶囊，在胶囊上方弹出一个 portal 到 `document.body` 的 7 天面板：每天一行，显示日期、token 横向条形图、token 数、估算消费；顶部是 7 天合计，底部是余额和「DeepSeek 用量后台 ↗」链接。
 - **额度进度条**：DeepSeek 账户 API 只暴露钱包余额（CNY/USD 金额），没有 token 配额，也没有账单明细。因此进度条的分母是**插件配置中自设的预算 `budget`**，已用额 = max(0, 预算 − 余额)；消费是按 `prices` 单价对 token 桶的**估算**，界面明确标注「估算消费 / 非平台账单」。
 
@@ -13,7 +13,7 @@
 
 | 事实 | 值 |
 |---|---|
-| 运行版本 | `0.3.0-rc.3`（0.2.0 验证；最初为 `0.2.3-alpha.2`） |
+| 运行版本 | `0.3.0-rc.3`（0.2.0 起验证，0.2.1 修复归属；最初为 `0.2.3-alpha.2`） |
 | 安装形态 | Desktop（`app.asar`），profile 目录 `/Users/lhuna/.dsh/profiles/desktop` |
 | 版本声明 | `engines.dsh: "^0.2.3-alpha.2 || ^0.3.0-rc.1"` |
 | 客户端平台 | `dsh.client.platform: "web"`（Desktop 的 Web GUI） |
@@ -40,7 +40,7 @@ slot 渲染器会在每个 slot 外再包一层 `div[data-slot="<key>"]`（`disp
 
 | 需求 | 候选 API | 结论 |
 |---|---|---|
-| 按天 token | 内置没有「按天累计」的服务 | 自行从会话事件汇总 |
+| 按天 token | 内置没有「按天累计」的服务 | 自行从会话事件汇总；只计第一方 DeepSeek provider 的样本 |
 | 每会话 token | `tokenUsage` 投影（`@deepseek-ai/dsh-token-meter`），view 为 `{uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens}` | 只有**整会话**总量，不能拆天；用于对齐折叠语义 |
 | 会话清单 | Host `sessionController.list({}, signal)` → `SessionSummary[]`，含 `updatedAt` | 用来挑出「近 7 天活跃」的会话 |
 | 会话日志 | `sessionQuery.readSession(id)` → `{session, events, inheritedEventCount}`；`assistant/message`/`assistant/attempt` 带 `usage` 和事件时间 | 回溯近 7 天用量 |
@@ -104,6 +104,7 @@ slot 渲染器会在每个 slot 外再包一层 `div[data-slot="<key>"]`（`disp
 - 启动时：`sessionController.list()` 取 `updatedAt >= 窗口起点` 的会话（外加全部 live 会话）；live 会话用 `sessions.get(id).snapshotEvents()`，冷会话用 `sessionQuery.readSession(id)`；跳过 `seq < inheritedEventCount` 的 fork 继承前缀，避免与父会话重复计费。
 - 回溯与实时事件之间的竞态：回溯期间到达的 `session/event` 先进缓冲区；回溯提交后按每个会话的最大已计 `seq` 水位重放，序号不大于水位的丢弃，避免重复计数。
 - 跨天：任意请求/事件发现本地零点变化时清空窗口状态并重新回溯。
+- 归属：只有第一方 DeepSeek provider 的 usage 样本进入 `days` 与 `fold.counted`。`request/header`、`request/context` 和 `assistant/message` 的 `source.provider` 会更新该会话当前的 `provider`；`assistant/attempt` 没有自己的 provider 字段，沿用最近一次请求的 provider。`opencode-go`、自定义网关等其他 provider 即使模型名含 `deepseek` 也不会被计入；会话中途切换 provider 时按步骤归属。
 - 失败：单个会话读取失败只记录日志并跳过；余额/链接读取失败分别降级，不阻塞 token 数据。
 
 ## 7. 弹窗设计
@@ -115,7 +116,7 @@ slot 渲染器会在每个 slot 外再包一层 `div[data-slot="<key>"]`（`disp
 1. **头部**：标题「近 7 天用量」+ 日期范围（如 `11/19 – 11/25 · 含今天`）+ 关闭按钮。
 2. **汇总**：`28.0M`（7 天 tokens）与 `¥0.84`（估算消费）两枚大数字，下面 10px 标签。消费数字的 `title` 给出单价依据。
 3. **列表**：7 行；每行 `日期 | 横向条 | token | 消费`。今天行有浅色底和更饱和的条形；昨天显示「昨天」，其余显示 `M/D`。每行 `title` 给出完整日期和精确 token 数。
-4. **底部**：余额 + 「DeepSeek 用量后台 ↗」链接（新标签页，`noopener noreferrer`，`aria-label` 说明新标签页），下面是「Token 统计自本机会话日志；消费按配置单价估算，非平台账单」的 11px 说明。
+4. **底部**：余额 + 「DeepSeek 用量后台 ↗」链接（新标签页，`noopener noreferrer`，`aria-label` 说明新标签页），下面是「仅统计 DeepSeek 官方 provider；消费按配置单价估算，非平台账单」的 11px 说明。
 5. **空状态**：近 7 天没有用量时显示「近 7 天暂无用量」，而不是一排空条。
 
 交互：
@@ -152,6 +153,7 @@ cost(day) = (input × price.input + output × price.output
 6. **回溯成本**：首次加载会读取近 7 天活跃会话的完整日志一次；会话很多/很长时首屏会慢一些。
 7. **只读**：不追加事件、不恢复会话、不修改任何 Session。
 8. **归档会话**：会话清单只含可见会话；当天用量计入后被归档的会话，在下次重建账本时不再计入。
+9. **provider 归属**：DeepSeek 页签只统计 `deepseek-account` 与 `deepseek-official`；OpenCode Go、自定义网关等其他 provider 不计入，即使模型 id 中含有 `deepseek`。缺少 provider 信息的样本会被保守排除，避免把他方用量误计为 DeepSeek 官方 API。OpenCode Go 的用量只以额度 meter 出现在 Go 页签，不折算成 DeepSeek token。
 
 ## 10. 验证方式
 
@@ -185,3 +187,10 @@ cost(day) = (input × price.input + output × price.output
 - **密钥解析**：`opencodeGo.apiKeyEnv`（默认 `OPENCODE_GO_API_KEY`）是一个 DSH 凭据引用名，不是密钥本身。Host 每次请求通过 `ctx.credentials.resolve(ref)` 读取；默认的本地凭据存储按「`.credentials.yaml` 的 refs ＞ 启动环境 ＞ 项目 `.env` ＞ `$DSH_HOME/.env`」的顺序取值，所以同一份 `OPENCODE_GO_API_KEY` 既供 DSH 的 LLM provider 使用，也供胶囊读取。没有 credentials 服务时退回读取进程环境。为兼容同时使用 OpenCode CLI 的人，最后再尝试 `OPENCODE_AUTH_CONTENT`（JSON 中的 `opencode-go` / `opencode`）和 `~/.local/share/opencode/auth.json`（同名字段；`opencodeGo.authFile` 可改路径）。解析结果只在 Host 内使用，缓存按密钥区分（轮换立即失效），密钥不写日志、不下发到浏览器。
 - **轮询**：只在来源选中 Go 时每 60 秒拉一次；切换到 Go、打开弹窗都会立即拉一次（Host 侧缓存 60 秒，不会放大上游请求）。
 - **设计取舍**：参考 OpenCode Console、Vercel Usage、Claude 用量页的「一个主数字 + 一条进度条 + 次级条目」结构；不做折线图或多序列图，三个 meter 用横向条最直观，也和现有 7 天条形图视觉一致。颜色全部沿用 `--dsw-alias-*` token。
+
+## 14. 用量归属修复（0.2.1）
+
+- **现象**：2026-12-16 当天没有调用 DeepSeek 官方 API，DeepSeek 页签仍显示约 88.77M token 与估算消费。
+- **原因**：0.2.0 的账本从近 7 天所有活跃会话折叠 `usage`，未检查 provider。当天本机会话全部通过 `opencode-go` provider 的 `deepseek-v4.1-flash` 模型运行（DSH 默认模型已指向 OpenCode Go），模型名含 `deepseek` 但请求并未经过 DeepSeek 官方 API，却被计入 DeepSeek 账本。
+- **修复**：`foldEvent` 只让 `DEEPSEEK_PROVIDERS`（`deepseek-account`、`deepseek-official`）的样本进入 `days` 与 `fold.counted`；`providerOf` 从 `request/header`、`request/context` 和 `assistant/message.source.provider` 读取 provider，`assistant/attempt` 沿用同一会话最近一次请求的 provider。非官方 provider 的样本不修改日汇总，也不计估算消费；会话中途切换 provider 时按步骤归属。
+- **验证**：用本机真实近 7 天日志和 mock Host 服务回放，修复前今日 88.77M、周合计 417.73M；修复后今日 0.00M、周合计 171.59M，且周内仅剩 `deepseek-account` 的 12/11–12/15 用量。12/15 的 `opencode-go` 用量不再混入 DeepSeek 页签；OpenCode Go 的额度仍由 Go 页签单独显示。

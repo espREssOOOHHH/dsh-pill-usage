@@ -6,7 +6,7 @@
 
 ## 一眼看懂的两种来源
 
-- **DeepSeek** — 胶囊显示今日 token 与钱包余额；弹窗是近 7 天每日 token、估算消费与 DeepSeek 用量后台链接。
+- **DeepSeek** — 胶囊显示今日由 DeepSeek 官方 provider 服务的 token 与钱包余额；弹窗是近 7 天每日 token、估算消费与 DeepSeek 用量后台链接。只统计 DSH 第一方 DeepSeek provider（`deepseek-account` 与 `deepseek-official`）服务的步骤；OpenCode Go 或自定义 provider 的用量不计入。
 - **OpenCode Go** — 5 小时滚动窗口作为主视觉（百分比、进度条、重置倒计时），下面两行是本周与本月，底部有 OpenCode 控制台链接。
 - 胶囊跟随所选来源并记住选择；折叠导航栏的 36px 圆环也显示同一来源的进度。
 - 70% 变琥珀色、90% 变红色。DeepSeek 的条以自设 `budget` 为分母，**不是**平台配额。
@@ -17,7 +17,7 @@
 Plugins → Add plugin → https://github.com/espREssOOOHHH/dsh-pill-usage
 ```
 
-启用 **用量与预算胶囊** 后刷新页面。本地克隆用 **Add plugin → 本地目录路径**；CLI 管理的 profile 可按下文 README 写入依赖与 bundle 行。需要 DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1`。余额与后台链接需要登录 DeepSeek 账号；未登录时本地 token 用量照常显示。
+启用 **用量与预算胶囊** 后刷新页面。本地克隆用 **Add plugin → 本地目录路径**；CLI 管理的 profile 可按下文 README 写入依赖与 bundle 行。需要 DeepSeek Harness `^0.2.3-alpha.2 || ^0.3.0-rc.1`。余额与后台链接需要登录 DeepSeek 账号；未登录时第一方 DeepSeek provider 的本地 token 用量照常显示。
 
 ## OpenCode Go 密钥
 
@@ -54,7 +54,7 @@ DSH 凭据存储按以下顺序解析：`.credentials.yaml` 中的 refs ＞ 启�
 
 ## 数据怎么来
 
-- **DeepSeek 账本** — 从本机会话日志与实时 `session/event` 汇总近 7 天；余额与后台链接来自 `deepseekAccount`。
+- **DeepSeek 账本** — 从本机会话日志与实时 `session/event` 汇总近 7 天，只统计第一方 DeepSeek provider `deepseek-account` 与 `deepseek-official` 服务的步骤；带 provider 的 `request/header`、`request/context`、`assistant/message` 事件确定归属，流式 attempt 沿用该会话最近一次请求的 provider。OpenCode Go 等其他 provider 不计入，即使模型 id 含有 `deepseek`。余额与后台链接来自 `deepseekAccount`。
 - **OpenCode Go** — 用解析出的密钥请求 `GET https://opencode.ai/inference/go/v1/usage`，返回 `rolling`（5 小时）、`weekly`、`monthly` 三个 meter，各带 `status`、`percent`、`resetsAt`；成功结果缓存 60 秒，失败缓存 15 秒。
 - 浏览器调用两个同源、仅 owner 可访问的 Host 路由：`GET /dsh-usage-pill/state` 与 `GET /dsh-usage-pill/opencode-go`。非 owner 返回 `403`，非 GET 返回 `405`；不上传任何会话内容。
 
@@ -66,7 +66,7 @@ DSH 凭据存储按以下顺序解析：`.credentials.yaml` 中的 refs ＞ 启�
 | OpenCode 返回 401 | 密钥无效 / Invalid key |
 | OpenCode 返回 403 | 此密钥未开通 Go / Go is not active for this key，并附服务端原因 |
 | 成功读取后刷新失败 | 保留上次数值并标记过期 |
-| DeepSeek 未登录或离线 | 账户部分显示未登录/暂不可用；本地 token 照常显示 |
+| DeepSeek 未登录或离线 | 账户部分显示未登录/暂不可用；第一方 DeepSeek provider 的本地 token 照常显示 |
 
 Go 的限额由 OpenCode 维护，不是 DSH；meter 可能略滞后于正在进行中的请求。`budget` 百分比只是 DSH 内的显示选择，不会改变服务商限额。
 

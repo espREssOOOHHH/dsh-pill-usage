@@ -1,7 +1,7 @@
 {
   "name": "@local/dsh-usage-pill",
-  "version": "0.2.0",
-  "description": "Seven-day token usage, estimated spend, account budget, and OpenCode Go quota capsule at the sidebar foot.",
+  "version": "0.2.1",
+  "description": "DeepSeek official-provider seven-day token usage, estimated spend, account budget, and OpenCode Go quota capsule at the sidebar foot.",
   "type": "module",
   "exports": {
     ".": "./index.js",
