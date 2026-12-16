@@ -1,6 +1,6 @@
 # 设计调研：侧栏底部「用量与预算」胶囊
 
-本文记录最初在 DSH 0.2.3-alpha.2（Desktop，profile `desktop`）上实现该插件前的调研结论与设计取舍；0.1.1 已适配 DSH 0.3，并验证到 `0.3.0-rc.2`。
+本文记录最初在 DSH 0.2.3-alpha.2（Desktop，profile `desktop`）上实现该插件前的调研结论与设计取舍；0.1.1 已适配 DSH 0.3，并验证到 `0.3.0-rc.3`。
 
 ## 1. 结论
 
@@ -13,7 +13,7 @@
 
 | 事实 | 值 |
 |---|---|
-| 运行版本 | `0.3.0-rc.2`（0.1.1 验证；最初为 `0.2.3-alpha.2`） |
+| 运行版本 | `0.3.0-rc.3`（0.2.0 验证；最初为 `0.2.3-alpha.2`） |
 | 安装形态 | Desktop（`app.asar`），profile 目录 `/Users/lhuna/.dsh/profiles/desktop` |
 | 版本声明 | `engines.dsh: "^0.2.3-alpha.2 || ^0.3.0-rc.1"` |
 | 客户端平台 | `dsh.client.platform: "web"`（Desktop 的 Web GUI） |
@@ -167,13 +167,14 @@ cost(day) = (input × price.input + output × price.output
 - 用平台官方账单/用量 API 替代估算（若未来开放）。
 - 预算告警、Settings 卡片编辑预算与单价。
 
-## 12. DSH 0.3 兼容性（0.1.1）
+## 12. DSH 0.3 兼容性（0.1.1 起）
 
 - **版本门禁**：`engines.dsh` 从 `^0.2.3-alpha.2` 放宽为 `^0.2.3-alpha.2 || ^0.3.0-rc.1`。0.3.0-rc.1 是预发布版本，`>=0.2.3-alpha.2 <0.4.0` 这类范围在 semver 默认规则下不会包含它，所以必须显式写出 0.3 的预发布比较项。
 - **DOM**：0.3 的 list slot 仍把每个 winner 包进 `[data-slot-item]`；胶囊的 `:has()` 选择器改为后代匹配，兼顾 0.2 与 0.3。
 - **运行时**：客户端已运行在 React 19，组件只使用 `useState/useEffect/useLayoutEffect/useCallback/useRef` 与 `createPortal`，没有使用 React 19 移除的 API。
-- **Host API**：`sessionController.list`、`sessionQuery.readSession`、`sessions.get`、`webServer.register`、`deepseekAccount.getBalance/getState` 在 0.3.0-rc.1 / rc.2 的签名与返回结构与插件读取的字段一致；余额钱包字段仍为 `{ currency, balance }`。
+- **Host API**：`sessionController.list`、`sessionQuery.readSession`、`sessions.get`、`webServer.register`、`deepseekAccount.getBalance/getState` 在 0.3.0-rc.1 至 rc.3 的签名与返回结构与插件读取的字段一致；余额钱包字段仍为 `{ currency, balance }`。
 - **rc.2 复核**：`0.3.0-rc.1 → rc.2` 的升级指南只涉及 CUA 相关变更（`cua-bundle-retired`、`cua-native-cleanup`），与插件使用的 Host API、Slot、主题 token 无关；插件行与客户端 Slot 在 rc.2 上均为 active。
+- **rc.3 复核（0.2.0）**：`0.3.0-rc.2 → rc.3` 的升级指南只涉及 Chat 预设工具、Computer Use 技能与默认开启、CUA 构建清理，未触及插件使用的接口。0.2.0 的 OpenCode Go 页签通过 `ctx.credentials.resolve` 解析凭据；该方法在 rc.3 中仍是同一签名。两条 Host 路由 `GET /dsh-usage-pill/state` 与 `GET /dsh-usage-pill/opencode-go` 均已注册（未认证返回 401），`sidebar.footer.action` 中 `dsh-usage-pill` 为 active，`0.3.0-rc.3` 满足 `engines.dsh`。
 
 ## 13. OpenCode Go 页签（0.2.0）
 
